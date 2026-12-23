@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Local runtime data / personal config (do not publish)
+LRC_temp/
+config.json
+config.json.tmp
+config.json.bak
+latency.log
+_test*
+_prof*.json
+
+# Node / frontend dependencies (webui/dist IS committed for no-Node usage)
+webui/node_modules/
+webui/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# Editor / OS / temp
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+webui/_edgev*/
+webui/_shot*.png

@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070709" />
+    <title>smtc2amll</title>
+    <script type="module" crossorigin src="./assets/index-DS3c6gx6.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DGzyUJkR.css">
+  </head>
+  <body>
+    <div id="app">
+      <div class="amll-backdrop" id="amllBackdrop">
+        <i></i><i></i><i></i>
+        <span class="bg-aurora bg-aurora-a"></span>
+        <span class="bg-aurora bg-aurora-b"></span>
+      </div>
+      <div class="backdrop-tint"></div>
+      <div id="beatFlash" class="beat-flash"></div>
+
+      <main class="shell">
+        <header class="topbar">
+          <div class="top-actions">
+            <span id="playerStatus" class="player-status">
+              <span id="playDot" class="dot"></span>
+              <span id="playerIcon" class="player-icon" aria-hidden="true"></span>
+              <span id="playerName" class="player-name"></span>
+            </span>
+            <span id="sourceBadge" class="meta-chip">待机</span>
+            <span id="offsetBadge" class="meta-chip" title="相对来源基础提前量的微调（+0ms 为默认基准，实际计时仍含来源基础量：普通 100 / 酷狗 180 / AMLL 50ms）">偏移 +0ms</span>
+            <button id="amllSettingsBtn" class="meta-btn" type="button" title="WebUI 设置（歌词、特效、性能与配置备份）">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                <circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7" />
+                <circle cx="9" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.7" />
+                <circle cx="17" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7" />
+              </svg>
+              WebUI 设置
+            </button>
+            <button id="pickLyricBtn" class="meta-btn" type="button" title="选择歌词版本">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 6.5h14M5 11.5h14M5 16.5h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              </svg>
+              选择歌词
+            </button>
+          </div>
+        </header>
+
+        <section class="visual-pane" aria-label="3D 专辑唱片">
+          <div id="leftCol" class="left-col">
+            <div id="cardStage" class="card-stage">
+            <div id="cardRig" class="card-3d-rig is-paused" role="button" tabindex="0" title="点击播放 / 暂停">
+              <div id="cardAura" class="card-aura"></div>
+              <div class="vinyl-wrapper">
+                <div id="vinylDisc" class="vinyl-disc">
+                  <div class="vinyl-label">
+                    <img id="vinylLabelImg" alt="" />
+                  </div>
+                </div>
+                <div class="vinyl-specular"></div>
+              </div>
+              <div class="album-front" id="albumFront">
+                <img id="albumCoverImg" alt="" />
+                <div class="album-glare"></div>
+                <div class="play-hint">
+                  <div class="play-hint-circle">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+            </div>
+
+            <div class="info">
+              <h1 id="title" class="track-title">等待播放</h1>
+              <p class="now-sub info-sub">
+                <span id="artist">在 Spotify 等播放器中播放音乐</span>
+                <span id="album" class="album"></span>
+              </p>
+              <div class="progress-block">
+                <div class="progress-visual">
+                  <canvas id="spectrumCanvas" class="spectrum-canvas" aria-hidden="true"></canvas>
+                  <div id="progressTrack" class="progress-track" title="点击或拖动调整进度">
+                    <div id="progressFill" class="progress-fill"></div>
+                  </div>
+                </div>
+                <div class="time-row">
+                  <span id="curTime">0:00</span>
+                  <span id="durTime">0:00</span>
+                </div>
+              </div>
+              <div class="transport">
+                <button id="prevBtn" class="icon-btn" type="button" aria-label="上一首" title="上一首（←）">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 5h2v14H6zM19 5.8v12.4L9.4 12z" />
+                  </svg>
+                </button>
+                <button id="playBtn" class="icon-btn play-btn" type="button" aria-label="播放或暂停" title="播放 / 暂停（空格）">
+                  <svg class="ico ico-play" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8.5 5.4v13.2L19.2 12z" />
+                  </svg>
+                  <svg class="ico ico-pause" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6.8 5h3.8v14H6.8zM13.4 5h3.8v14h-3.8z" />
+                  </svg>
+                </button>
+                <button id="nextBtn" class="icon-btn" type="button" aria-label="下一首" title="下一首（→）">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M16 5h2v14h-2zM5 5.8v12.4L14.6 12z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="lyric-pane">
+          <div id="playerHost"></div>
+          <div id="message" class="message">正在连接播放状态…</div>
+        </section>
+      </main>
+
+      <div id="toast" class="toast" role="status" aria-live="polite">
+        <div class="toast-bar"><i id="toastBar"></i></div>
+        <div id="toastText" class="toast-text"></div>
+      </div>
+      <div id="holdExit" class="hold-exit" aria-hidden="true">
+        <span>继续长按退出沉浸模式</span>
+        <i></i>
+      </div>
+
+      <div id="pickModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
+        <div class="modal-card">
+          <div class="modal-head">
+            <div class="modal-titles">
+              <div id="pickTitle" class="modal-title">选择歌词版本</div>
+              <div id="pickSub" class="modal-sub"></div>
+            </div>
+            <button id="pickClose" class="modal-close" type="button" aria-label="关闭">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7.1 5.6 12 10.5l4.9-4.9 1.5 1.5L13.5 12l4.9 4.9-1.5 1.5L12 13.5l-4.9 4.9-1.5-1.5L10.5 12 5.6 7.1z" />
+              </svg>
+            </button>
+          </div>
+          <div id="pickList" class="pick-list"></div>
+          <div class="modal-foot">
+            <button id="pickImport" class="ghost-btn" type="button">导入歌词文件</button>
+            <button id="pickAuto" class="ghost-btn" type="button">恢复自动匹配</button>
+            <input id="pickImportFile" type="file" accept=".lrc,.qrc,.yrc,.ttml,.xml,.json,.txt" hidden />
+            <span id="pickHint" class="pick-hint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="amllModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="amllTitle">
+        <div class="modal-card settings-card">
+          <div class="modal-head">
+            <div class="modal-titles">
+              <div id="amllTitle" class="modal-title">WebUI 设置</div>
+              <div class="modal-sub">实时生效，自动保存在本机浏览器 · 支持导出 / 导入 JSON</div>
+            </div>
+            <button id="amllClose" class="modal-close" type="button" aria-label="关闭">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7.1 5.6 12 10.5l4.9-4.9 1.5 1.5L13.5 12l4.9 4.9-1.5 1.5L12 13.5l-4.9 4.9-1.5-1.5L10.5 12 5.6 7.1z" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="settings-layout">
+            <nav class="settings-nav" role="tablist" aria-label="设置分类">
+              <button class="settings-tab active" type="button" role="tab" data-tab="lyric">歌词与排版</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="lyricFx">歌词动效</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="bg">背景与光效</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="fx">唱片与频谱</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="sources">来源与终端</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="ui">界面与沉浸</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="perf">性能与兼容</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="backup">配置备份</button>
+              <button class="settings-tab" type="button" role="tab" data-tab="about">关于</button>
+            </nav>
+
+            <div class="settings-panes">
+              <section class="settings-pane active" data-pane="lyric">
+                <div class="set-section">歌词排版</div>
+                <div class="set-row range-row">
+                  <div class="row-head"><span class="set-label">歌词垂直位置<em>当前行在屏幕中的高度</em></span><span class="set-val" id="valAlignPos">50%</span></div>
+                  <input id="setAlignPos" type="range" min="25" max="75" step="1" value="50" />
+                </div>
+                <div class="set-row range-row">
+                  <div class="row-head"><span class="set-label">字号大小<em>歌词整体缩放</em></span><span class="set-val" id="valFontSize">80%</span></div>
+                  <input id="setFontSize" type="range" min="80" max="140" step="2" value="80" />
+                </div>
+                <div class="set-row font-row">
+                  <span class="set-label">歌词字体<em>选择本机已安装的字体（中文 / 英文）；缺字时自动回退系统字体</em></span>
+                  <span class="font-field">
+                    <select id="setLyricFont" class="font-select" aria-label="歌词字体">
+                      <option value="">系统默认</option>
+                      <optgroup label="中文字体">
+                        <option value="Microsoft YaHei">微软雅黑</option>
+                        <option value="Microsoft YaHei UI">微软雅黑 UI</option>
+                        <option value="DengXian">等线</option>
+                        <option value="SimSun">宋体</option>
+                        <option value="NSimSun">新宋体</option>
+                        <option value="SimHei">黑体</option>
+                        <option value="KaiTi">楷体</option>
+                        <option value="FangSong">仿宋</option>
+                        <option value="YouYuan">幼圆</option>
+                        <option value="LiSu">隶书</option>
+                        <option value="Microsoft JhengHei">微软正黑体</option>
+                        <option value="PingFang SC">苹方 SC</option>
+                        <option value="Source Han Sans SC">思源黑体</option>
+                        <option value="Source Han Serif SC">思源宋体</option>
+                        <option value="STXingkai">华文行楷</option>
+                        <option value="STKaiti">华文楷体</option>
+                        <option value="STSong">华文宋体</option>
+                        <option value="FZShuTi">方正舒体</option>
+                      </optgroup>
+                      <optgroup label="英文字体">
+                        <option value="Segoe UI">Segoe UI</option>
+                        <option value="Segoe UI Variable Display">Segoe UI Variable</option>
+                        <option value="Arial">Arial</option>
+                        <option value="Bahnschrift">Bahnschrift</option>
+                        <option value="Calibri">Calibri</option>
+                        <option value="Candara">Candara</option>
+                        <option value="Corbel">Corbel</option>
+                        <option value="Franklin Gothic Medium">Franklin Gothic</option>
+                        <option value="Georgia">Georgia</option>
+                        <option value="Times New Roman">Times New Roman</option>
+                        <option value="Trebuchet MS">Trebuchet MS</option>
+                        <option value="Verdana">Verdana</option>
+                        <option value="Tahoma">Tahoma</option>
+                        <option value="Cambria">Cambria</option>
+                        <option value="Consolas">Consolas</option>
+                      </optgroup>
+                      <optgroup label="本机已扫描" id="setLyricFontLocal" hidden></optgroup>
+                    </select>
+                    <button id="btnScanFonts" class="ghost-btn small" type="button">扫描本机字体</button>
+                  </span>
+                </div>
+                <div id="fontHint" class="pick-hint backup-hint font-hint">当前使用系统默认字体</div>
+                <div class="set-row range-row">
+                  <div class="row-head"><span class="set-label">行宽比例<em>歌词排版宽度</em></span><span class="set-val" id="valLineWidth">88%</span></div>
+                  <input id="setLineWidth" type="range" min="62" max="100" step="1" value="88" />
+                </div>
+                <div class="set-row range-row">
+                  <div class="row-head"><span class="set-label">逐字渐变宽度<em>卡拉OK 填充柔化边缘（逐字高亮始终保留）</em></span><span class="set-val" id="valFadeWidth">0.40</span></div>
+                  <input id="setFadeWidth" type="range" min="0" max="100" step="5" value="40" />
+                </div>
+                <label class="set-row">
+                  <span class="set-label">显示翻译 / 音译<em>关闭后只显示原文歌词</em></span>
+                  <span class="switch"><input id="setSubLines" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row">
+                  <span class="set-label">翻译补全<em>只补译文不换歌词：扫描本曲各平台缓存并补到当前歌词</em></span>
+                  <span class="switch"><input id="setFillTrans" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row">
+                  <span class="set-label">隐藏已唱行<em>只保留当前与后续歌词</em></span>
+                  <span class="switch"><input id="setHidePassed" type="checkbox" /><span class="knob"></span></span>
+                </label>
+              </section>
+
+              <section class="settings-pane" data-pane="lyricFx">
+                <div class="set-section">歌词动效</div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">弹簧动画<em>切歌与滚动缓动（关闭为单一过渡）</em></span>
+                  <span class="switch"><input id="setSpring" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">模糊过渡<em>非当前行景深虚化</em></span>
+                  <span class="switch"><input id="setBlur" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">缩放强调<em>当前行放大聚焦</em></span>
+                  <span class="switch"><input id="setScale" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-section">时间提前</div>
+                <div class="set-row range-row">
+                  <div class="row-head"><span class="set-label">WebUI 动画提前<em>网页歌词滚动/高亮比控制台提前的毫秒数；0 为完全同步，控制台始终不变</em></span><span class="set-val" id="valLyricLead">0ms</span></div>
+                  <input id="setLyricLead" type="range" min="0" max="240" step="10" value="0" />
+                </div>
+              </section>
+
+              <section class="settings-pane" data-pane="bg">
+                <div class="set-section">背景特效</div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">背景流动<em>封面模糊背景层的缓慢漂移；关闭后静止</em></span>
+                  <span class="switch"><input id="setBgFlow" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">极光光团<em>主色 / 次色的流动柔光团</em></span>
+                  <span class="switch"><input id="setBgAurora" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-row range-row" data-fx="1">
+                  <div class="row-head"><span class="set-label">背景流动速度<em>缩放背景流动与光团的漂移速度</em></span><span class="set-val" id="valBgSpeed">100%</span></div>
+                  <input id="setBgSpeed" type="range" min="25" max="200" step="5" value="100" />
+                </div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">切歌色调渐变<em>切歌/封面取色变化时主题色平滑过渡；关闭立即换色</em></span>
+                  <span class="switch"><input id="setPaletteAnim" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-row range-row" data-fx="1">
+                  <div class="row-head"><span class="set-label">背景模糊<em>封面环境光虚化程度（0 档为最轻）</em></span><span class="set-val" id="valBgBlur">90px</span></div>
+                  <input id="setBgBlur" type="range" min="20" max="160" step="5" value="90" />
+                </div>
+                <div class="set-section">音乐律动</div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">背景律动<em id="bpmHint">按歌曲 BPM 微微闪动（等待音频分析）</em></span>
+                  <span class="switch"><input id="setBeat" type="checkbox" /><span class="knob"></span></span>
+                </label>
+                <div class="set-row range-row" data-fx="1">
+                  <div class="row-head"><span class="set-label">闪动最大亮度<em>底鼓/贝斯触发整屏柔光的峰值强度</em></span><span class="set-val" id="valFlashGain">200%</span></div>
+                  <input id="setFlashGain" type="range" min="0" max="200" step="5" value="200" />
+                </div>
+              </section>
+
+              <section class="settings-pane" data-pane="fx">
+                <div class="set-section">唱片卡片</div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">3D 唱片盒<em>开启为 3D 透视与厚度层；关闭后改为 2D 平面卡片，摇摆变成 2D 平移 / 旋转</em></span>
+                  <span class="switch"><input id="setCard3d" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">唱片摇摆<em>左右摆动与鼠标跟随倾斜（2D 模式同样生效）</em></span>
+                  <span class="switch"><input id="setSway" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-row range-row" data-fx="1">
+                  <div class="row-head"><span class="set-label">摇摆幅度<em>唱片摆动与倾斜的强度</em></span><span class="set-val" id="valSwayAmp">100%</span></div>
+                  <input id="setSwayAmp" type="range" min="0" max="150" step="5" value="100" />
+                </div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">唱片滑出动画<em>播放时黑胶从封面后滑出、暂停时缩回的过渡（关闭则直接切换位置）</em></span>
+                  <span class="switch"><input id="setVinylSlide" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">黑胶旋转<em>播放时黑胶唱片匀速转动（唱片动画，独立于 3D 开关）</em></span>
+                  <span class="switch"><input id="setVinylSpin" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">封面反光<em>随摆动扫过封面的高光</em></span>
+                  <span class="switch"><input id="setGlare" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">卡片光晕<em>随低音膨胀的卡片背光</em></span>
+                  <span class="switch"><input id="setAura" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">切歌换碟动画<em>切歌时旧碟飞出、新碟飞入的换碟效果</em></span>
+                  <span class="switch"><input id="setSwapAnim" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-section">频谱</div>
+                <label class="set-row" data-fx="1">
+                  <span class="set-label">频谱图<em>进度条上方 40 段对数频谱线（20Hz–20kHz，1kHz 居中）</em></span>
+                  <span class="switch"><input id="setSpectrum" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+              </section>
+
+              <section class="settings-pane" data-pane="sources">
+                <div class="set-section">歌词来源基础提前量</div>
+                <div class="mode-note">
+                  <strong>保存到 config.json</strong>
+                  <p>每种歌词来源单独设置基础提前量（毫秒）。实际偏移 = 该来源基础量 + 当前歌词版本微调；界面显示的“偏移”只显示微调。修改后立即生效，并同步更新正在播放曲目的计时。</p>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">QQ 音乐<em>QRC 逐字 / QQ LRC · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="qq" type="number" min="-2000" max="2000" step="10" value="100" aria-label="QQ 音乐基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">网易云音乐<em>YRC 逐字 / 网易云 LRC · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="ne" type="number" min="-2000" max="2000" step="10" value="100" aria-label="网易云音乐基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">酷狗音乐<em>KRC 逐字 / 酷狗 LRC · 默认 180ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="kg" type="number" min="-2000" max="2000" step="10" value="180" aria-label="酷狗音乐基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">酷我音乐<em>行级 LRC · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="kw" type="number" min="-2000" max="2000" step="10" value="100" aria-label="酷我音乐基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">咪咕音乐<em>行级 LRC · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="mg" type="number" min="-2000" max="2000" step="10" value="100" aria-label="咪咕音乐基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">LRCLIB<em>行级 LRC 兜底 · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="lr" type="number" min="-2000" max="2000" step="10" value="100" aria-label="LRCLIB 基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">AMLL TTML Database<em>TTML 逐字 · 默认 50ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="amll" type="number" min="-2000" max="2000" step="10" value="50" aria-label="AMLL TTML Database 基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">手动导入<em>导入的歌词文件 · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="custom" type="number" min="-2000" max="2000" step="10" value="100" aria-label="手动导入基础提前量" /><span>ms</span></span>
+                </div>
+                <div class="set-row offset-row">
+                  <span class="set-label">其他 / 默认兜底<em>未知来源或旧配置回退 · 默认 100ms</em></span>
+                  <span class="num-field"><input class="num-input cfg-offset-input" data-site="default" type="number" min="-2000" max="2000" step="10" value="100" aria-label="默认兜底基础提前量" /><span>ms</span></span>
+                </div>
+
+                <div class="set-section">控制台输出</div>
+                <div class="set-row offset-row">
+                  <span class="set-label">控制台显示内容<em>运行 main.py 的终端显示歌词界面，或滚动日志（最近事件）</em></span>
+                  <div class="segmented" id="cfgConsoleMode" role="group" aria-label="控制台显示内容">
+                    <button class="seg-btn active" type="button" data-mode="lyrics" aria-pressed="true">歌词</button>
+                    <button class="seg-btn" type="button" data-mode="log" aria-pressed="false">日志</button>
+                  </div>
+                </div>
+                <div id="cfgHint" class="pick-hint backup-hint">打开设置后读取 config.json…</div>
+              </section>
+
+              <section class="settings-pane" data-pane="ui">
+                <div class="set-section">语言</div>
+                <div class="set-row font-row">
+                  <span class="set-label">界面语言<em>切换界面显示语言；即时生效并保存到本机设置</em></span>
+                  <select id="setLang" class="font-select lang-select" aria-label="界面语言">
+                    <option value="zh">简体中文</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+                <div class="set-section">界面行为</div>
+                <label class="set-row">
+                  <span class="set-label">空闲自动隐藏<em>鼠标 5 秒不动自动收起右上角控件，移动鼠标恢复</em></span>
+                  <span class="switch"><input id="setAutoHide" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row">
+                  <span class="set-label">消息提示弹窗<em>操作反馈以右上角消息框显示；关闭后不弹任何提示</em></span>
+                  <span class="switch"><input id="setToast" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <label class="set-row">
+                  <span class="set-label">沉浸模式<em>隐藏未勾选的内容，只保留你选择的界面元素；Esc 也可退出</em></span>
+                  <span class="switch"><input id="setImmersive" type="checkbox" /><span class="knob"></span></span>
+                </label>
+
+                <div class="set-section">沉浸模式显示内容</div>
+                <p class="set-desc">进入沉浸模式后，勾选的元素保持显示，未勾选的自动淡出隐藏（可随时在设置里调整）。</p>
+                <div class="check-grid">
+                  <label class="check-item"><input id="setImmTopbar" type="checkbox" /><span>顶栏控件<em>设置 / 选择歌词 / 状态</em></span></label>
+                  <label class="check-item"><input id="setImmMeta" type="checkbox" /><span>歌曲信息<em>歌名 / 歌手 / 专辑</em></span></label>
+                  <label class="check-item"><input id="setImmProgress" type="checkbox" /><span>进度条与时间<em>含频谱线</em></span></label>
+                  <label class="check-item"><input id="setImmTransport" type="checkbox" /><span>播放控制按钮<em>上一首 / 播放 / 下一首</em></span></label>
+                  <label class="check-item"><input id="setImmCard" type="checkbox" checked /><span>唱片卡片<em>封面 / 黑胶</em></span></label>
+                  <label class="check-item"><input id="setImmLyrics" type="checkbox" checked /><span>歌词<em>AMLL 歌词视图</em></span></label>
+                </div>
+
+                <div class="set-section">快捷键</div>
+                <label class="set-row">
+                  <span class="set-label">启用快捷键<em>关闭后键盘快捷键全部停用（Esc 退出沉浸模式仍有效）</em></span>
+                  <span class="switch"><input id="setHotkeys" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="set-row key-row">
+                  <span class="set-label">播放 / 暂停<em>点击输入框后按新按键，默认 空格</em></span>
+                  <input id="setHotkeyToggle" class="key-capture" type="text" readonly value="空格" aria-label="播放暂停快捷键" />
+                </div>
+                <div class="set-row key-row">
+                  <span class="set-label">上一首<em>默认 ←</em></span>
+                  <input id="setHotkeyPrev" class="key-capture" type="text" readonly value="←" aria-label="上一首快捷键" />
+                </div>
+                <div class="set-row key-row">
+                  <span class="set-label">下一首<em>默认 →</em></span>
+                  <input id="setHotkeyNext" class="key-capture" type="text" readonly value="→" aria-label="下一首快捷键" />
+                </div>
+                <div class="set-row key-row">
+                  <span class="set-label">开启 / 退出沉浸模式<em>默认 F</em></span>
+                  <input id="setImmersiveKey" class="key-capture" type="text" readonly value="F" aria-label="沉浸模式快捷键" />
+                </div>
+                <div id="hotkeyHint" class="pick-hint backup-hint">点击输入框后按一个字母、数字或方向键 / 空格；Esc 取消</div>
+              </section>
+
+              <section class="settings-pane" data-pane="perf">
+                <div class="set-section">性能与兼容</div>
+                <label class="set-row">
+                  <span class="set-label">低性能模式 / 兼容模式<em>强制关闭全部特效与动画，降低渲染开销</em></span>
+                  <span class="switch"><input id="setLowPerf" type="checkbox" /><span class="knob"></span></span>
+                </label>
+                <div class="mode-note">
+                  <strong>开启后会做什么</strong>
+                  <ul>
+                    <li>关闭全部特效：背景流动 / 极光 / 闪动 / 光晕 / 反光 / 频谱 / 换碟动画全部停用</li>
+                    <li>唱片改为 2D 图片式：不再左右摇摆、不倾斜、不转黑胶，只显示静态方形封面</li>
+                    <li>关闭界面过渡与背景模糊，背景改为静态深色渐变</li>
+                    <li>AMLL 歌词关闭弹簧、模糊、缩放，降低刷新频率；<b>逐字高亮保留</b></li>
+                    <li>你原来的开关与滑块数值会保留，关闭低性能模式后原样恢复</li>
+                  </ul>
+                </div>
+              </section>
+
+              <section class="settings-pane" data-pane="backup">
+                <div class="set-section">配置导出 / 导入</div>
+                <div class="mode-note">
+                  <strong>JSON 配置文件</strong>
+                  <p>导出包含当前全部 WebUI 设置（歌词排版、动效、特效开关、滑块、快捷键、低性能模式）。导入时会校验类型并覆盖当前设置；旧版本配置可缺省字段。</p>
+                </div>
+                <div class="backup-actions">
+                  <button id="settingsExport" class="ghost-btn" type="button">导出 JSON 配置</button>
+                  <button id="settingsImport" class="ghost-btn" type="button">导入 JSON 配置</button>
+                  <input id="settingsImportFile" type="file" accept=".json,application/json" hidden />
+                </div>
+                <div id="settingsBackupHint" class="pick-hint backup-hint">导出的文件名为 smtc2amll-webui-settings.json</div>
+              </section>
+
+              <section class="settings-pane" data-pane="about">
+                <div class="set-section">关于 smtc2amll</div>
+                <div class="about-card">
+                  <div class="about-logo">smtc2amll</div>
+                  <div class="about-tagline">SMTC to AMLL —— 替代播放器内置歌词的独立 Web 歌词查看器。</div>
+                  <p class="about-desc">读取 Windows SMTC 当前播放状态，多源匹配逐字歌词，通过 AMLL 在浏览器中渲染可自定义的歌词视图。</p>
+                </div>
+                <div class="set-section">版本信息</div>
+                <div class="about-row"><span>应用名称</span><b>smtc2amll</b></div>
+                <div class="about-row"><span>配置格式版本</span><b>2</b></div>
+                <div class="about-row"><span>歌词渲染</span><b>AMLL (@applemusic-like-lyrics/core 0.7.2)</b></div>
+                <div class="about-row"><span>前端构建</span><b>Vite 5</b></div>
+                <div class="about-row"><span>后端</span><b>Python · Windows SMTC · WASAPI loopback</b></div>
+                <div class="about-row"><span>开源许可</span><b>AGPL-3.0-only</b></div>
+                <div class="set-section">歌词来源</div>
+                <p class="about-note">QQ 音乐、网易云音乐、酷狗音乐、酷我音乐、咪咕音乐、LRCLIB、AMLL TTML Database。</p>
+                <p class="about-note">歌词与封面版权归各音乐平台及权利人所有；本项目仅做本地缓存与展示，不随仓库分发任何歌词或封面内容。</p>
+              </section>
+            </div>
+          </div>
+
+          <div class="modal-foot">
+            <button id="amllReset" class="ghost-btn" type="button">恢复初始设置…</button>
+            <span class="pick-hint">设置实时生效并自动记忆</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="confirmReset" class="modal confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmResetTitle">
+        <div class="modal-card confirm-card">
+          <div class="modal-title" id="confirmResetTitle">恢复初始设置？</div>
+          <p class="confirm-text">这会把所有 WebUI 设置恢复为默认值，包括歌词排版、动效、全部特效开关、快捷键、低性能模式与导入的配置。此操作无法撤销。</p>
+          <div class="confirm-actions">
+            <button id="confirmResetCancel" class="ghost-btn" type="button">取消</button>
+            <button id="confirmResetOk" class="ghost-btn danger" type="button">确认恢复</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>

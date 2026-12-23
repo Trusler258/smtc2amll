@@ -1,0 +1,277 @@
+import re
+
+_ROLE_MAP = {
+    "男": "male", "男生": "male", "男声": "male", "男歌手": "male",
+    "男声部": "male", "male": "male", "man": "male", "boy": "male",
+    "女": "female", "女生": "female", "女声": "female", "女歌手": "female",
+    "女声部": "female", "female": "female", "woman": "female", "girl": "female",
+    "合唱": "chorus", "合": "chorus", "全体": "chorus",
+    "both": "chorus", "all": "chorus", "duet": "chorus",
+}
+_BRACKET_RE = re.compile(r"^\s*[（(\[【]\s*([^）)\]】]{1,16})\s*[）)\]】]\s*")
+_COLON_RE = re.compile(r"^\s*([^:：\s]{1,16})\s*[:：]\s*")
+_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:/|、|,|，|&|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bvs\.?\b)\s*", re.I)
+
+
+def _artist_parts(text):
+    parts = []
+    for p in _ARTIST_SPLIT_RE.split(text or ""):
+        p = p.strip()
+        if p:
+            parts.append(p)
+            base = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", p).strip()
+            if base and base != p:
+                parts.append(base)
+    return parts
+
+
+def _line_words(ln):
+    words = []
+    for u in ln.get("units") or []:
+        text = (u.get("text") or "").replace("\t", " ")
+        if not text:
+            continue
+        s = int(round(u.get("start", ln.get("start") or 0)))
+        e = int(round(u.get("end", ln.get("end") or 0)))
+        e = max(e, s + 1)
+        words.append({"word": text, "startTime": s, "endTime": e})
+    if not words:
+        text = (ln.get("text") or "").replace("\t", " ")
+        if text:
+            s = int(round(ln.get("start") or 0))
+            e = max(s + 1, int(round(ln.get("end") or 0)))
+            words = [{"word": text, "startTime": s, "endTime": e}]
+    return words
+
+
+def _trim_words(words, n):
+    if n <= 0:
+        return [dict(w) for w in words]
+    out = []
+    for w in words:
+        t = w["word"]
+        if n >= len(t):
+            n -= len(t)
+            continue
+        if n > 0:
+            t = t[n:]
+            n = 0
+            if not t:
+                continue
+        out.append({"word": t, "startTime": w["startTime"], "endTime": w["endTime"]})
+    return out
+
+
+def _clean_words(words):
+    out = []
+    for w in words:
+        t = w["word"]
+        if not out:
+            t = t.lstrip()
+        if not t:
+            continue
+        out.append({"word": t, "startTime": w["startTime"], "endTime": w["endTime"]})
+    if out:
+        out[-1]["word"] = out[-1]["word"].rstrip()
+        if not out[-1]["word"]:
+            out.pop()
+    return out
+
+
+def _role_prefix(plain, artist_parts):
+    m = _BRACKET_RE.match(plain)
+    if m:
+        token = m.group(1).strip()
+        key = _ROLE_MAP.get(token.lower())
+        if key is None:
+            for alias in artist_parts:
+                if token.lower() == alias.lower():
+                    key = "artist:" + alias.lower()
+                    break
+        if key is not None:
+            return key, m.end()
+    m = _COLON_RE.match(plain)
+    if m:
+        token = m.group(1).strip()
+        low = token.lower()
+        key = _ROLE_MAP.get(low)
+        if key is None and artist_parts:
+            for alias in artist_parts:
+                al = alias.lower()
+                if low == al or al.startswith(low) or (len(low) >= 2 and low in al):
+                    key = "artist:" + al
+                    break
+        if key is not None:
+            return key, m.end()
+    return None, 0
+
+
+def _split_bg(words):
+    main, bg = [], []
+    depth = 0
+    for w in words:
+        text = w["word"]
+        st, en = w["startTime"], w["endTime"]
+        if not any(ch in "()（）" for ch in text):
+            (bg if depth > 0 else main).append(
+                {"word": text, "startTime": st, "endTime": en})
+            continue
+        n = max(1, len(text))
+
+        def emit(chars, i0, i1, is_bg):
+            if not chars:
+                return
+            piece = "".join(chars)
+            if i0 == 0 and i1 == len(text):
+                s, e = st, en
+            else:
+                s = int(round(st + (en - st) * i0 / n))
+                e = int(round(st + (en - st) * i1 / n))
+                e = max(s + 1, e)
+            (bg if is_bg else main).append(
+                {"word": piece, "startTime": s, "endTime": e})
+
+        chars = []
+        char_bg = depth > 0
+        start_i = 0
+        i = 0
+        while i < len(text):
+            ch = text[i]
+            if ch in "（(":
+                if chars:
+                    emit(chars, start_i, i, char_bg)
+                    chars = []
+                depth += 1
+                char_bg = True
+                i += 1
+                continue
+            if ch in "）)":
+                if chars:
+                    emit(chars, start_i, i, char_bg)
+                    chars = []
+                depth = max(0, depth - 1)
+                char_bg = depth > 0
+                i += 1
+                continue
+            if not chars:
+                char_bg = depth > 0
+                start_i = i
+            chars.append(ch)
+            i += 1
+        if chars:
+            emit(chars, start_i, len(text), char_bg)
+    return main, bg
+
+
+def _to_word_list(words):
+    out = []
+    for w in words:
+        s = max(0, int(w["startTime"]))
+        e = max(s + 1, int(w["endTime"]))
+        out.append({"word": w["word"], "startTime": s, "endTime": e})
+    return out
+
+
+def _make_line(words, start, end, is_bg, is_duet, trans="", rom="", role=None):
+    ws = min(w["startTime"] for w in words)
+    we = max(w["endTime"] for w in words)
+    if is_bg:
+        s = ws
+        e = max(we, s + 1)
+    else:
+        s = max(0, min(start, ws)) if start is not None else ws
+        e = max(end or 0, we, s + 1)
+    return {
+        "startTime": int(s),
+        "endTime": int(e),
+        "words": _to_word_list(words),
+        "translatedLyric": (trans or "").strip(),
+        "romanLyric": (rom or "").strip(),
+        "isBG": bool(is_bg),
+        "isDuet": bool(is_duet),
+        "role": role,
+    }
+
+
+def build_amll_lines(doc, artist_hint=""):
+    if not doc:
+        return []
+    artist_parts = _artist_parts(artist_hint)
+    raw = []
+    current_role = None
+    role_order = []
+    seen_roles = set()
+
+    for ln in doc.get("lines") or []:
+        words = _line_words(ln)
+        if not words:
+            continue
+        start = int(round(ln.get("start") or 0))
+        end = max(start + 1, int(round(ln.get("end") or 0)))
+        if ln.get("bg"):
+            bg_w = _clean_words(words)
+            if not bg_w:
+                continue
+            raw.append({
+                "main": [], "bg": bg_w, "start": start, "end": end,
+                "trans": (ln.get("trans") or "").strip(),
+                "rom": (ln.get("rom") or "").strip(),
+                "role": None, "duet": False,
+            })
+            continue
+        plain = "".join(w["word"] for w in words)
+        kind, prefix_len = _role_prefix(plain, artist_parts)
+        if kind is not None:
+            words = _trim_words(words, prefix_len)
+            current_role = kind
+            if kind != "chorus" and kind not in seen_roles:
+                seen_roles.add(kind)
+                role_order.append(kind)
+        words = _clean_words(words)
+        if not words:
+            continue
+        main_w, bg_w = _split_bg(words)
+        main_w = _clean_words(main_w)
+        bg_w = _clean_words(bg_w)
+        if not main_w and not bg_w:
+            continue
+        raw.append({
+            "main": main_w,
+            "bg": bg_w,
+            "start": start,
+            "end": end,
+            "trans": (ln.get("trans") or "").strip(),
+            "rom": (ln.get("rom") or "").strip(),
+            "role": current_role,
+            "duet": ln.get("duet"),
+        })
+
+    duet_roles = [r for r in role_order if r != "chorus"]
+    side = {r: (1 if i % 2 == 1 else 0) for i, r in enumerate(duet_roles)}
+    duet_active = len(duet_roles) >= 2
+
+    out = []
+    for r in raw:
+        if r["duet"] is None:
+            is_duet = bool(duet_active and r["role"] in side and side[r["role"]] == 1)
+        else:
+            is_duet = bool(r["duet"])
+        main_w, bg_w = r["main"], r["bg"]
+        rom = r.get("rom") or ""
+        if main_w:
+            out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
+            if bg_w:
+                out.append(_make_line(bg_w, bg_w[0]["startTime"], bg_w[-1]["endTime"],
+                                      True, False, "", "", r["role"]))
+        elif bg_w:
+            if out and not out[-1]["isBG"]:
+                out.append(_make_line(bg_w, bg_w[0]["startTime"], bg_w[-1]["endTime"],
+                                      True, False, "", "", r["role"]))
+            elif out and out[-1]["isBG"]:
+                last = out[-1]
+                last["words"].extend(_to_word_list(bg_w))
+                last["endTime"] = max(last["endTime"], bg_w[-1]["endTime"])
+            else:
+                out.append(_make_line(bg_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
+    return out
