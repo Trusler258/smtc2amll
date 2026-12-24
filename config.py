@@ -46,11 +46,26 @@ SOURCE_OFFSET_DEFAULTS = {
 OFFSET_MIN_MS = -5000
 OFFSET_MAX_MS = 5000
 DEFAULT_CONSOLE_MODE = "lyrics"   # 控制台显示内容：lyrics=歌词界面，log=滚动日志
+DEFAULT_WEBUI_ENABLED = True      # 是否启用 WebUI 页面；关闭后只开放 /api 且控制台只显示歌词
+
+
+def _as_bool(val, default=True):
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
 
 
 def _defaults():
     data = {"default_offset_ms": DEFAULT_OFFSET_MS,
             "console_mode": DEFAULT_CONSOLE_MODE,
+            "webui_enabled": DEFAULT_WEBUI_ENABLED,
             "song_offsets": {}, "version_offsets": {}, "song_lyrics": {}}
     for _site, _key in SOURCE_CONFIG_KEYS.items():
         data[_key] = SOURCE_OFFSET_DEFAULTS[_site]
@@ -84,6 +99,7 @@ def _clean(raw):
             data[_key] = fb
     mode = str(raw.get("console_mode") or DEFAULT_CONSOLE_MODE).strip().lower()
     data["console_mode"] = "log" if mode == "log" else "lyrics"
+    data["webui_enabled"] = _as_bool(raw.get("webui_enabled"), DEFAULT_WEBUI_ENABLED)
     offs = raw.get("song_offsets")
     if isinstance(offs, dict):
         for k, v in offs.items():
@@ -156,6 +172,7 @@ def _scalar_fields(data):
             out[key] = SOURCE_OFFSET_DEFAULTS[site]
     mode = str(data.get("console_mode") or DEFAULT_CONSOLE_MODE).strip().lower()
     out["console_mode"] = "log" if mode == "log" else "lyrics"
+    out["webui_enabled"] = _as_bool(data.get("webui_enabled"), DEFAULT_WEBUI_ENABLED)
     return out
 
 
@@ -289,11 +306,21 @@ def base_offset_for_site(site="", data=None):
         return DEFAULT_OFFSET_MS
 
 
-def console_mode(data=None):
-    """控制台显示内容：lyrics=终端歌词界面，log=滚动日志。"""
+def webui_enabled(data=None):
+    """是否启用 WebUI 页面；false 时只开放 /api，不再托管网页静态资源。"""
     if data is None:
         with _lock:
             data = ensure()
+    return _as_bool((data or {}).get("webui_enabled"), DEFAULT_WEBUI_ENABLED)
+
+
+def console_mode(data=None):
+    """实际控制台显示内容：WebUI 关闭时强制 lyrics（歌词界面），否则读 console_mode。"""
+    if data is None:
+        with _lock:
+            data = ensure()
+    if not webui_enabled(data):
+        return "lyrics"
     mode = str((data or {}).get("console_mode") or DEFAULT_CONSOLE_MODE).strip().lower()
     return "log" if mode == "log" else "lyrics"
 
@@ -309,11 +336,12 @@ def public_config(data=None):
             "source_offsets": offsets,
             "default_offset_ms": int(data.get("default_offset_ms", DEFAULT_OFFSET_MS)),
             "console_mode": console_mode(data),
+            "webui_enabled": webui_enabled(data),
         }
 
 
 def update_config(payload):
-    """从 WebUI 更新来源基础偏移 / 控制台模式并写回 config.json。返回 public_config。"""
+    """从 WebUI 更新来源基础偏移 / 控制台模式 / WebUI 开关并写回 config.json。返回 public_config。"""
     if not isinstance(payload, dict):
         raise ValueError("invalid payload")
     with _lock:
@@ -348,6 +376,12 @@ def update_config(payload):
             mode = "log" if str(payload.get("console_mode") or "").strip().lower() == "log" else "lyrics"
             if new.get("console_mode") != mode:
                 new["console_mode"] = mode
+                changed = True
+        if "webui_enabled" in payload:
+            if not isinstance(payload["webui_enabled"], bool):
+                raise ValueError("webui_enabled must be bool")
+            if new.get("webui_enabled") != payload["webui_enabled"]:
+                new["webui_enabled"] = payload["webui_enabled"]
                 changed = True
         if changed:
             _write(new)

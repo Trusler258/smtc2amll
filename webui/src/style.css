@@ -680,6 +680,34 @@ body.hide-subs [data-amll-role="romanization"] {
   to { transform: scaleX(0); }
 }
 
+.toast.has-action {
+  max-width: min(420px, calc(100vw - 36px));
+}
+
+.toast-action {
+  pointer-events: auto;
+  margin-top: 9px;
+  padding: 5px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.6);
+  background: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.24);
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.toast-action[hidden] {
+  display: none !important;
+}
+
+.toast-action:hover {
+  background: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.38);
+}
+
 .modal {
   position: fixed;
   inset: 0;
@@ -1015,6 +1043,11 @@ body.hide-subs [data-amll-role="romanization"] {
 
 .set-row.is-disabled input {
   pointer-events: none;
+}
+
+.seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .mode-note {
@@ -1620,21 +1653,16 @@ body.fx-no-cardaura .card-aura {
   display: none !important;
 }
 
-/* ===== 低性能 / 兼容模式：关闭全部特效与动画，唱片改为 2D 静态封面 ===== */
-body.low-perf *,
-body.low-perf *::before,
-body.low-perf *::after {
-  animation: none !important;
-  transition: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
+/* ===== 低性能模式：砍掉高开销滤镜/合成/逐帧特效，保留好看的静态主题背景 + 2D 卡片与黑胶 ===== */
+/* 背景去掉 140vmax blur 层与极光动画，直接用主题色全屏四角渐变（零模糊滤镜、零动画重绘） */
 body.low-perf .amll-backdrop {
   background:
-    radial-gradient(100% 80% at 18% 8%, hsl(var(--h1) 42% 17%) 0%, transparent 62%),
-    radial-gradient(90% 80% at 86% 92%, hsl(var(--h2) 36% 13%) 0%, transparent 64%),
-    #07070a;
+    radial-gradient(120% 115% at 0% 0%, hsl(var(--h1) 55% 25%) 0%, transparent 62%),
+    radial-gradient(115% 115% at 100% 100%, hsl(var(--h2) 55% 23%) 0%, transparent 64%),
+    radial-gradient(105% 105% at 100% 0%, hsl(var(--h3) 50% 21%) 0%, transparent 58%),
+    radial-gradient(115% 115% at 0% 100%, hsl(var(--h2) 48% 19%) 0%, transparent 62%),
+    radial-gradient(60% 55% at 50% 45%, hsl(var(--h1) 45% 20% / 0.55) 0%, transparent 75%),
+    #0b0b14;
 }
 
 body.low-perf .amll-backdrop i,
@@ -1643,15 +1671,38 @@ body.low-perf .beat-flash,
 body.low-perf .spectrum-canvas,
 body.low-perf .card-aura,
 body.low-perf .album-layer,
+body.low-perf .vinyl-rim,
 body.low-perf .album-glare,
-body.low-perf .vinyl-wrapper,
-body.low-perf .vinyl-out,
-body.low-perf .toast-bar {
+body.low-perf .vinyl-out {
   display: none !important;
 }
 
+/* 去掉毛玻璃 backdrop-filter 与 AMLL 全屏混合模式（这两个是大面积合成开销大头） */
+body.low-perf .modal-card,
+body.low-perf .topbar,
+body.low-perf .meta-chip,
+body.low-perf .meta-btn,
+body.low-perf .icon-btn,
+body.low-perf .pick-item {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.low-perf .amll-lyric-player {
+  mix-blend-mode: normal !important;
+}
+
+/* 低性能下弹簧已关（AMLL 回退到 CSS transition），保留平滑 transform 过渡但去掉 filter 过渡 */
+body.low-perf .amll-lyric-player .disableSpring > *,
+body.low-perf .amll-lyric-player .disableSpring .FmKaba_lyricLine,
+body.low-perf .amll-lyric-player [class*="disableSpring"] > *,
+body.low-perf .amll-lyric-player [class*="disableSpring"] [class*="lyricLine"] {
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 0.28s ease, background-color 0.2s ease !important;
+}
+
 body.low-perf .toast {
-  transform: translateX(0);
+  transform: none;
+  transition: opacity 0.2s ease;
 }
 
 body.low-perf .progress-visual {
@@ -1659,31 +1710,53 @@ body.low-perf .progress-visual {
 }
 
 body.low-perf .card-stage {
-  display: block;
   perspective: none;
 }
 
 body.low-perf .card-3d-rig {
+  transform-style: flat;
+  transform-origin: 50% 50%;
+}
+
+body.low-perf .vinyl-wrapper {
+  transform-style: flat;
+}
+
+/* 静态柔和光晕（box-shadow 一次光栅化，不随节拍逐帧缩放） */
+body.low-perf .album-front {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 28px 56px -26px rgba(0, 0, 0, 0.85),
+    0 0 38px 2px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.26);
+}
+
+/* ===== 兼容模式：极低开销，关闭一切动画与过渡，只留静态封面与歌词逐字 ===== */
+body.compat-mode *,
+body.compat-mode *::before,
+body.compat-mode *::after {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.compat-mode .vinyl-wrapper,
+body.compat-mode .toast-bar {
+  display: none !important;
+}
+
+body.compat-mode .card-3d-rig {
   width: 100%;
   transform: none !important;
-  transform-style: flat;
   will-change: auto;
-  cursor: pointer;
 }
 
-body.low-perf .left-col {
+body.compat-mode .left-col {
   --play-x: 0px;
-  gap: 12px;
 }
 
-body.low-perf .album-front {
-  border-radius: 12px;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-
-body.low-perf .info .icon-btn:not(.play-btn),
-body.low-perf .play-hint-circle {
-  background: rgba(255, 255, 255, 0.12);
+body.compat-mode .amll-lyric-player [class*="lyricLine"] {
+  transition: none !important;
 }
 
 /* ===== chrome auto-hide / immersive mode ===== */
@@ -2663,6 +2736,19 @@ body.fx-no-vinylslide .vinyl-wrapper {
   font-weight: 600;
   text-align: right;
   color: rgba(255, 255, 255, 0.88);
+}
+
+.about-row a {
+  color: rgba(255, 255, 255, 0.92);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+  word-break: break-all;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.about-row a:hover {
+  color: #ffffff;
+  border-bottom-color: rgba(255, 255, 255, 0.8);
 }
 
 .about-note {

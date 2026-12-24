@@ -149,8 +149,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
+        if urllib.parse.urlparse(self.path).path.startswith("/api/"):
+            # 纯 API 模式下方便第三方客户端 / 自定义前端跨域调用
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(data)
+
+    def do_OPTIONS(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/"):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._json({"error": "not found"}, 404)
 
     def _json(self, obj, code=200):
         data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -176,6 +191,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not data:
                 return self._json({"error": "no cover"}, 404)
             return self._send(200, data, mime, "no-cache")
+        # WebUI 关闭时只开放 API，不托管任何网页 / 静态资源（每次请求读取，API 可实时开关）
+        if not cfg.webui_enabled():
+            return self._json({
+                "ok": False,
+                "error": "WebUI 已关闭（webui_enabled=false），当前仅开放 API",
+                "api_only": True,
+            }, 404)
         return self._static(path)
 
     def do_POST(self):
@@ -438,6 +460,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.close_connection = True
         last_key = None
@@ -472,6 +495,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.close_connection = True
         last_seq = -1
@@ -531,9 +555,9 @@ def start(state, port=None):
             port = int(os.environ.get("SMTC_WEB_PORT", str(DEFAULT_PORT)))
         except Exception:
             port = DEFAULT_PORT
-    if not os.path.isfile(os.path.join(DIST_DIR, "index.html")):
-        print(f"[web] 前端未构建，缺少 {os.path.join(DIST_DIR, 'index.html')}")
-        return None, port
+    webui_on = cfg.webui_enabled()
+    if webui_on and not os.path.isfile(os.path.join(DIST_DIR, "index.html")):
+        print(f"[web] 前端未构建，缺少 {os.path.join(DIST_DIR, 'index.html')}（/api 接口仍可用）")
     try:
         spectrum.start(state)
     except Exception as exc:

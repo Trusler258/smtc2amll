@@ -276,10 +276,17 @@ def main():
     lyr.set_log_hook(_log_line)
     web_srv, web_port = webserver.start(state)
     if web_srv is not None:
-        urls = webserver.local_urls(web_port)
-        for url in urls:
-            print(f"[web] {url}")
-        _log_line(f"[web] {' '.join(urls)}")
+        if cfg.webui_enabled():
+            urls = webserver.local_urls(web_port)
+            for url in urls:
+                print(f"[web] {url}")
+            _log_line(f"[web] {' '.join(urls)}")
+        else:
+            # WebUI 关闭：HTTP 服务仍启动但只开放 /api 接口，控制台强制显示歌词
+            api_urls = [u.rstrip("/") + "/api/state" for u in webserver.local_urls(web_port)]
+            for u in api_urls:
+                print(f"[api] {u}  (WebUI 已关闭，仅开放 API)")
+            _log_line(f"[api] WebUI 已关闭（webui_enabled=false），仅开放 API，终端仅显示歌词: {' '.join(api_urls)}")
 
     def on_track_change(gen, artist, title, duration_s):
         with state.lock:

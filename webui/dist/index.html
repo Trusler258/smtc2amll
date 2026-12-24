@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#070709" />
     <title>smtc2amll</title>
-    <script type="module" crossorigin src="./assets/index-DS3c6gx6.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DGzyUJkR.css">
+    <script type="module" crossorigin src="./assets/index-DeJledsu.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BWIHJVWZ.css">
   </head>
   <body>
     <div id="app">
@@ -124,6 +124,7 @@
       <div id="toast" class="toast" role="status" aria-live="polite">
         <div class="toast-bar"><i id="toastBar"></i></div>
         <div id="toastText" class="toast-text"></div>
+        <button id="toastAction" class="toast-action" type="button" hidden></button>
       </div>
       <div id="holdExit" class="hold-exit" aria-hidden="true">
         <span>继续长按退出沉浸模式</span>
@@ -399,9 +400,15 @@
                   <span class="num-field"><input class="num-input cfg-offset-input" data-site="default" type="number" min="-2000" max="2000" step="10" value="100" aria-label="默认兜底基础提前量" /><span>ms</span></span>
                 </div>
 
+                <div class="set-section">WebUI 页面服务</div>
+                <label class="set-row">
+                  <span class="set-label">启用 WebUI 页面<em>写入 config.json 的 webui_enabled；关闭后不托管网页，只开放 /api 接口，控制台强制只显示歌词</em></span>
+                  <span class="switch"><input id="setWebUiEnabled" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+
                 <div class="set-section">控制台输出</div>
                 <div class="set-row offset-row">
-                  <span class="set-label">控制台显示内容<em>运行 main.py 的终端显示歌词界面，或滚动日志（最近事件）</em></span>
+                  <span class="set-label">控制台显示内容<em>运行 main.py 的终端显示歌词界面，或滚动日志（最近事件）；WebUI 关闭时强制为歌词</em></span>
                   <div class="segmented" id="cfgConsoleMode" role="group" aria-label="控制台显示内容">
                     <button class="seg-btn active" type="button" data-mode="lyrics" aria-pressed="true">歌词</button>
                     <button class="seg-btn" type="button" data-mode="log" aria-pressed="false">日志</button>
@@ -425,9 +432,14 @@
                   <span class="switch"><input id="setAutoHide" type="checkbox" checked /><span class="knob"></span></span>
                 </label>
                 <label class="set-row">
-                  <span class="set-label">消息提示弹窗<em>操作反馈以右上角消息框显示；关闭后不弹任何提示</em></span>
+                  <span class="set-label">消息提示弹窗<em>操作反馈以右上角消息框显示；关闭后不弹普通提示（性能强制保护等关键提醒仍会显示）</em></span>
                   <span class="switch"><input id="setToast" type="checkbox" checked /><span class="knob"></span></span>
                 </label>
+                <label class="set-row">
+                  <span class="set-label">保持屏幕常亮<em>打开页面时阻止屏幕自动熄灭，适合手机 / 平板当歌词屏（推荐移动设备开启）</em></span>
+                  <span class="switch"><input id="setKeepAwake" type="checkbox" /><span class="knob"></span></span>
+                </label>
+                <div id="wakeHint" class="pick-hint backup-hint">屏幕常亮未开启</div>
                 <label class="set-row">
                   <span class="set-label">沉浸模式<em>隐藏未勾选的内容，只保留你选择的界面元素；Esc 也可退出</em></span>
                   <span class="switch"><input id="setImmersive" type="checkbox" /><span class="knob"></span></span>
@@ -469,20 +481,33 @@
               </section>
 
               <section class="settings-pane" data-pane="perf">
-                <div class="set-section">性能与兼容</div>
+                <div class="set-section">性能模式</div>
                 <label class="set-row">
-                  <span class="set-label">低性能模式 / 兼容模式<em>强制关闭全部特效与动画，降低渲染开销</em></span>
+                  <span class="set-label">低性能模式<em>在开销大幅降低的同时保留好看的效果：关背景流动 / 频谱 / 闪动 / 3D，歌词减轻动画</em></span>
                   <span class="switch"><input id="setLowPerf" type="checkbox" /><span class="knob"></span></span>
                 </label>
+                <label class="set-row">
+                  <span class="set-label">兼容模式（极低开销）<em>比低性能模式更激进：隐藏黑胶、完全静止卡片、关闭全部过渡动画、进一步降低刷新率</em></span>
+                  <span class="switch"><input id="setCompatMode" type="checkbox" /><span class="knob"></span></span>
+                </label>
                 <div class="mode-note">
-                  <strong>开启后会做什么</strong>
+                  <strong>两种模式分别会做什么</strong>
                   <ul>
-                    <li>关闭全部特效：背景流动 / 极光 / 闪动 / 光晕 / 反光 / 频谱 / 换碟动画全部停用</li>
-                    <li>唱片改为 2D 图片式：不再左右摇摆、不倾斜、不转黑胶，只显示静态方形封面</li>
-                    <li>关闭界面过渡与背景模糊，背景改为静态深色渐变</li>
-                    <li>AMLL 歌词关闭弹簧、模糊、缩放，降低刷新频率；<b>逐字高亮保留</b></li>
-                    <li>你原来的开关与滑块数值会保留，关闭低性能模式后原样恢复</li>
+                    <li>低性能模式：背景改为静态主题色全屏渐变（无 140vmax 模糊层与流动 / 极光 / 闪动）；不解析频谱 SSE；2D 平面卡片（无厚度层与反光），保留温和 2D 摇摆与黑胶慢转，无换碟动画</li>
+                    <li>低性能歌词：AMLL 弹簧改由 CSS 合成过渡滚动（平滑且省 CPU）、关闭逐行模糊滤镜，保留逐字高亮与轻微缩放强调；页面刷新约 30fps</li>
+                    <li>兼容模式：静态方形封面（隐藏黑胶与摇摆）、禁用一切 CSS 动画与过渡、歌词关闭弹簧 / 模糊 / 缩放、刷新降至约 15fps（暂停 5fps）</li>
+                    <li>原有开关与滑块数值都会保留，关闭对应模式后自动恢复</li>
                   </ul>
+                </div>
+
+                <div class="set-section">性能自动监测</div>
+                <label class="set-row">
+                  <span class="set-label">低帧 / 卡死自动保护<em>只在长时间持续低性能时介入，切歌 / 弹窗 / 切后台造成的短暂卡顿不会误触发</em></span>
+                  <span class="switch"><input id="setPerfGuard" type="checkbox" checked /><span class="knob"></span></span>
+                </label>
+                <div class="mode-note perf-status-note">
+                  <strong id="fpsValue">当前帧率：-- FPS</strong>
+                  <p id="perfHint">连续 10 秒低于 15 FPS：右上角提示是否开启低性能模式；连续 5 秒低于 5 FPS 或卡死满 5 秒：自动强制切换到兼容模式。页面在后台或窗口失焦时不监测。</p>
                 </div>
               </section>
 
@@ -513,7 +538,12 @@
                 <div class="about-row"><span>歌词渲染</span><b>AMLL (@applemusic-like-lyrics/core 0.7.2)</b></div>
                 <div class="about-row"><span>前端构建</span><b>Vite 5</b></div>
                 <div class="about-row"><span>后端</span><b>Python · Windows SMTC · WASAPI loopback</b></div>
+                <div class="about-row"><span>作者</span><b><a href="https://github.com/Trusler258" target="_blank" rel="noopener noreferrer">Trusler（Trusler258）</a></b></div>
+                <div class="about-row"><span>仓库地址</span><b><a href="https://github.com/Trusler258/smtc2amll" target="_blank" rel="noopener noreferrer">github.com/Trusler258/smtc2amll</a></b></div>
+                <div class="about-row"><span>AI 辅助开发</span><b>使用 DeepSeek 辅助 Code（代码编写与调试）</b></div>
                 <div class="about-row"><span>开源许可</span><b>AGPL-3.0-only</b></div>
+                <div class="set-section">参与共建</div>
+                <p class="about-note">欢迎大家到 GitHub 仓库提 Issues：想要的功能、界面优化、使用问题或建议都欢迎反馈；也欢迎 PR 一起完善这个项目。</p>
                 <div class="set-section">歌词来源</div>
                 <p class="about-note">QQ 音乐、网易云音乐、酷狗音乐、酷我音乐、咪咕音乐、LRCLIB、AMLL TTML Database。</p>
                 <p class="about-note">歌词与封面版权归各音乐平台及权利人所有；本项目仅做本地缓存与展示，不随仓库分发任何歌词或封面内容。</p>
@@ -524,6 +554,18 @@
           <div class="modal-foot">
             <button id="amllReset" class="ghost-btn" type="button">恢复初始设置…</button>
             <span class="pick-hint">设置实时生效并自动记忆</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="confirmWebUi" class="modal confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmWebUiTitle">
+        <div class="modal-card confirm-card">
+          <div class="modal-title" id="confirmWebUiTitle">关闭 WebUI 页面？</div>
+          <p class="confirm-text">关闭后将不再提供网页与静态资源，只保留 /api 接口，且终端强制只显示歌词（忽略日志模式）。当前已打开的页面在本轮会话内仍可通过接口操作；刷新或重新访问网页会返回 404。</p>
+          <p class="confirm-text">以后想恢复网页：把 config.json 里的 webui_enabled 改为 true 重启，或向 /api/config 发送 {"webui_enabled": true}（在线立即恢复，无需重启）。</p>
+          <div class="confirm-actions">
+            <button id="confirmWebUiCancel" class="ghost-btn" type="button">取消</button>
+            <button id="confirmWebUiOk" class="ghost-btn danger" type="button">确认关闭</button>
           </div>
         </div>
       </div>

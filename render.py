@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from supertimer import supertimer
+import config as cfg
 import weblyrics
 
 RESET = "\x1b[0m"
@@ -325,6 +326,11 @@ def build_frame(snap, width):
     off_show = int(snap.get("lyric_offset_delta_ms") or 0)
     off_col = ACCENT if off_show else FAINT
     foot = f"  {badge_col}{badge}{RESET}  {FAINT}|{RESET}  {off_col}偏移 {off_show:+d}ms{RESET}"
+    try:
+        if not cfg.webui_enabled():
+            foot += f"  {FAINT}|{RESET}  {FAINT}WebUI关闭·仅API{RESET}"
+    except Exception:
+        pass
     diff_ms = snap.get("sync_diff_ms")
     if diff_ms is not None:
         foot += f"  {FAINT}Δ{diff_ms:+.0f}ms{RESET}"

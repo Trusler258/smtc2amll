@@ -38,6 +38,7 @@ const ui = {
   toast: $("toast"),
   toastText: $("toastText"),
   toastBar: $("toastBar"),
+  toastAction: $("toastAction"),
   holdExit: $("holdExit"),
   pickBtn: $("pickLyricBtn"),
   pickModal: $("pickModal"),
@@ -57,6 +58,7 @@ const ui = {
   cfgInputs: [...document.querySelectorAll(".cfg-offset-input")],
   cfgConsoleMode: $("cfgConsoleMode"),
   cfgHint: $("cfgHint"),
+  setWebUiEnabled: $("setWebUiEnabled"),
   setSpring: $("setSpring"),
   setBlur: $("setBlur"),
   setScale: $("setScale"),
@@ -69,6 +71,8 @@ const ui = {
   setSubLines: $("setSubLines"),
   setFillTrans: $("setFillTrans"),
   setAutoHide: $("setAutoHide"),
+  setKeepAwake: $("setKeepAwake"),
+  wakeHint: $("wakeHint"),
   setImmersive: $("setImmersive"),
   setLang: $("setLang"),
   setImmersiveKey: $("setImmersiveKey"),
@@ -103,6 +107,13 @@ const ui = {
   setAura: $("setAura"),
   setSwapAnim: $("setSwapAnim"),
   setLowPerf: $("setLowPerf"),
+  setCompatMode: $("setCompatMode"),
+  setPerfGuard: $("setPerfGuard"),
+  fpsValue: $("fpsValue"),
+  perfHint: $("perfHint"),
+  confirmWebUi: $("confirmWebUi"),
+  confirmWebUiCancel: $("confirmWebUiCancel"),
+  confirmWebUiOk: $("confirmWebUiOk"),
   settingsExport: $("settingsExport"),
   settingsImport: $("settingsImport"),
   settingsImportFile: $("settingsImportFile"),
@@ -166,6 +177,7 @@ const DEFAULT_AMLL_SETTINGS = {
   lang: "zh",
   autoHide: true,
   toast: true,
+  keepAwake: false,
   immersive: false,
   immTopbar: false,
   immMeta: false,
@@ -180,6 +192,8 @@ const DEFAULT_AMLL_SETTINGS = {
   immersiveKey: "F",
   // 性能与兼容
   lowPerf: false,
+  compatMode: false,
+  perfGuard: true,
 };
 const NUM_SETTING_RANGES = {
   fadeWidth: [0, 1],
@@ -302,6 +316,15 @@ function lyricLeadMs() {
   return Number.isFinite(v) ? Math.max(0, Math.min(240, v)) : 0;
 }
 
+// 兼容模式包含低性能模式全部限制；低性能模式本身只削减高开销特效并减轻歌词动画
+function isLowPerf() {
+  return !!(amllSettings.lowPerf || amllSettings.compatMode);
+}
+
+function isCompat() {
+  return !!amllSettings.compatMode;
+}
+
 function loadAmllSettings() {
   try {
     const rawText = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(LEGACY_SETTINGS_KEY);
@@ -404,7 +427,8 @@ function setRangeFill(input) {
 
 function syncSettingsUI() {
   const s = amllSettings;
-  const lp = !!s.lowPerf;
+  const lp = isLowPerf();
+  const compat = isCompat();
   ui.setSpring.checked = !!s.spring;
   ui.setBlur.checked = !!s.blur;
   ui.setScale.checked = !!s.scale;
@@ -413,6 +437,7 @@ function syncSettingsUI() {
   ui.setFillTrans.checked = !!s.fillTrans;
   ui.setAutoHide.checked = !!s.autoHide;
   ui.setToast.checked = s.toast !== false;
+  if (ui.setKeepAwake) ui.setKeepAwake.checked = !!s.keepAwake;
   ui.setImmersive.checked = !!s.immersive;
   if (ui.setLang) ui.setLang.value = s.lang === "en" ? "en" : "zh";
   ui.setImmTopbar.checked = !!s.immTopbar;
@@ -434,7 +459,15 @@ function syncSettingsUI() {
   ui.setGlare.checked = !!s.glare;
   ui.setAura.checked = !!s.cardAura;
   ui.setSwapAnim.checked = !!s.swapAnim;
-  ui.setLowPerf.checked = lp;
+  ui.setLowPerf.checked = !!s.lowPerf;
+  ui.setLowPerf.disabled = compat;
+  const lpRow = ui.setLowPerf.closest(".set-row");
+  if (lpRow) lpRow.classList.toggle("is-disabled", compat);
+  if (ui.setCompatMode) ui.setCompatMode.checked = compat;
+  if (ui.setPerfGuard) ui.setPerfGuard.checked = s.perfGuard !== false;
+  if (ui.setWebUiEnabled && backendConfig) {
+    ui.setWebUiEnabled.checked = backendConfig.webui_enabled !== false;
+  }
   const hotkeyInputs = {
     hotkeyToggle: ui.setHotkeyToggle,
     hotkeyPrev: ui.setHotkeyPrev,
@@ -482,11 +515,12 @@ function syncSettingsUI() {
   ui.valLyricLead.textContent = `${Math.round(lead)}ms`;
   ui.valBgSpeed.textContent = `${Math.round(bgSpeed * 100)}%`;
   ui.valSwayAmp.textContent = `${Math.round(swayAmp * 100)}%`;
-  // 低性能模式强制接管所有特效，对应开关/滑块暂时置灰（数值保留，关闭后恢复）
+  // 低性能/兼容模式强制接管所有特效，对应开关/滑块暂时置灰（数值保留，关闭后恢复）
   for (const row of document.querySelectorAll("[data-fx='1']")) {
     row.classList.toggle("is-disabled", lp);
     for (const input of row.querySelectorAll("input")) input.disabled = lp;
   }
+  updateWakeHint();
 }
 
 const IDLE_HIDE_MS = 5000;
@@ -555,6 +589,8 @@ function refreshLanguageUI() {
   syncSettingsUI();
   syncBackendConfigUI();
   updateFontHint();
+  updateWakeHint();
+  updatePerfGuardUi(performance.now(), true);
   if (lastBpmFrame) updateBpmHint(lastBpmFrame);
   applyOffsetBadge(clock.offsetDelta);
   if (ui.cfgHint && backendConfig) {
@@ -565,7 +601,8 @@ function refreshLanguageUI() {
 
 function applyAmllSettings() {
   const s = amllSettings;
-  const lp = !!s.lowPerf;
+  const lp = isLowPerf();
+  const compat = isCompat();
   const fxOn = (k) => !lp && !!s[k];
   const lang = s.lang === "en" ? "en" : "zh";
   setLang(lang);
@@ -577,9 +614,11 @@ function applyAmllSettings() {
     refreshLanguageUI();
   }
   try {
-    player.setEnableSpring(fxOn("spring"));
-    player.setEnableBlur(fxOn("blur"));
-    player.setEnableScale(fxOn("scale"));
+    // 低性能：弹簧改为 CSS 过渡滚动（交给合成器，省逐帧 JS 弹簧计算）、关模糊滤镜；
+    // 缩放强调 AMLL 官方说明开销微乎其微，保留以维持观感；兼容模式则全部关闭。
+    player.setEnableSpring(!lp && !!s.spring);
+    player.setEnableBlur(!lp && !!s.blur);
+    player.setEnableScale(compat ? false : !!s.scale);
     player.setHidePassedLines(!!s.hidePassed);
     player.setWordFadeWidth(Math.max(0.0001, Number(s.fadeWidth) || 0.5));
     player.setAlignPosition(Math.max(0.1, Math.min(0.9, Number(s.alignPos) || 0.5)));
@@ -611,13 +650,15 @@ function applyAmllSettings() {
   document.body.classList.toggle("hide-subs", !s.subLines);
   document.body.classList.toggle("immersive-mode", !!s.immersive);
   document.body.classList.toggle("low-perf", lp);
+  document.body.classList.toggle("compat-mode", compat);
   document.body.classList.toggle("fx-no-bgflow", !fxOn("bgFlow"));
   document.body.classList.toggle("fx-no-aurora", !fxOn("bgAurora"));
-  document.body.classList.toggle("fx-no-sway", !fxOn("cardSway"));
+  document.body.classList.toggle("fx-no-sway", compat || s.cardSway === false);
   document.body.classList.toggle("fx-no-glare", !fxOn("glare"));
   document.body.classList.toggle("fx-no-cardaura", !fxOn("cardAura"));
   document.body.classList.toggle("fx-2d-card", !fxOn("card3d"));
-  document.body.classList.toggle("fx-no-vinylslide", !fxOn("vinylSlide"));
+  // 低性能保留黑胶滑出的 GPU 过渡（视觉效果好且几乎零开销），兼容模式才直接跳变
+  document.body.classList.toggle("fx-no-vinylslide", compat || s.vinylSlide === false);
   // 沉浸模式保留哪些元素
   document.body.classList.toggle("imm-show-topbar", !!s.immTopbar);
   document.body.classList.toggle("imm-show-meta", !!s.immMeta);
@@ -632,9 +673,85 @@ function applyAmllSettings() {
   if (lp) visual.resetSpectrum();
   scheduleCenterShift();
   armChromeIdle();
+  syncSpectrumStream();
+  syncWakeLock();
   needsPlayerSync = true;
   settleUntil = performance.now() + (lp ? 150 : 900);
   syncSettingsUI();
+}
+
+// ===== 保持屏幕常亮（Screen Wake Lock API） =====
+let wakeLock = null;
+let wakeLockError = "";
+
+function wakeLockSupported() {
+  return typeof navigator !== "undefined" && "wakeLock" in navigator && typeof navigator.wakeLock?.request === "function";
+}
+
+function updateWakeHint() {
+  if (!ui.wakeHint) return;
+  if (!amllSettings.keepAwake) {
+    ui.wakeHint.textContent = wakeLockSupported()
+      ? t("屏幕常亮未开启（开启后本页面在前台时屏幕不会自动熄灭）")
+      : t("屏幕常亮未开启（当前浏览器不支持 Wake Lock API）");
+    return;
+  }
+  if (!wakeLockSupported()) {
+    ui.wakeHint.textContent = t("当前环境不支持屏幕常亮：浏览器未提供 Wake Lock API（局域网 HTTP 地址常被浏览器限制，需 HTTPS 或本机 localhost 访问）");
+    return;
+  }
+  if (wakeLockError) {
+    ui.wakeHint.textContent = t("屏幕常亮暂不可用：{msg}（切回前台会自动重试）", { msg: wakeLockError });
+    return;
+  }
+  ui.wakeHint.textContent = wakeLock
+    ? t("屏幕常亮已生效：页面在前台时保持屏幕常亮")
+    : t("已请求屏幕常亮，等待浏览器授予…");
+}
+
+async function syncWakeLock() {
+  const want = !!amllSettings.keepAwake && wakeLockSupported();
+  if (!want) {
+    wakeLockError = "";
+    if (wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      try {
+        await lock.release();
+      } catch {
+        /* ignore */
+      }
+    }
+    updateWakeHint();
+    return;
+  }
+  if (document.hidden || wakeLock) {
+    updateWakeHint();
+    return;
+  }
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    // 若请求期间被关闭或切后台，立即释放掉刚拿到的锁
+    if (!amllSettings.keepAwake || document.hidden) {
+      try {
+        await lock.release();
+      } catch {
+        /* ignore */
+      }
+      updateWakeHint();
+      return;
+    }
+    wakeLock = lock;
+    wakeLockError = "";
+    lock.addEventListener("release", () => {
+      if (wakeLock === lock) wakeLock = null;
+      updateWakeHint();
+    });
+  } catch (err) {
+    wakeLock = null;
+    wakeLockError = (err && (err.message || err.name)) || t("权限被拒绝");
+  }
+  updateWakeHint();
 }
 
 function updateAmllSetting(key, value) {
@@ -757,11 +874,14 @@ function syncBackendConfigUI() {
     }
   }
   const mode = backendConfig.console_mode === "log" ? "log" : "lyrics";
+  const webOn = backendConfig.webui_enabled !== false;
+  if (ui.setWebUiEnabled) ui.setWebUiEnabled.checked = webOn;
   if (ui.cfgConsoleMode) {
     for (const btn of ui.cfgConsoleMode.querySelectorAll(".seg-btn")) {
       const on = btn.dataset.mode === mode;
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.disabled = !webOn;
     }
   }
 }
@@ -883,21 +1003,59 @@ let lastTitle = "";
 let lastArtist = "";
 let toastTimer = 0;
 let toastSeq = 0;
-function toast(text, duration = 2200) {
-  if (amllSettings.toast === false) return;
+let toastActionFn = null;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastSeq++;
+  toastActionFn = null;
+  ui.toast.classList.remove("show");
+  if (ui.toastAction) {
+    ui.toastAction.hidden = true;
+    ui.toast.classList.remove("has-action");
+  }
+}
+
+function toast(text, duration = 2200, opts = {}) {
+  if (!opts.force && amllSettings.toast === false) return;
   const dur = Math.max(600, Number(duration) || 2200);
+  if (toastActionFn || (ui.toastAction && !ui.toastAction.hidden)) hideToast();
+  clearTimeout(toastTimer);
+  toastSeq++;
   ui.toastText.textContent = String(text || "");
+  if (ui.toastAction) {
+    if (opts.actionLabel && typeof opts.onAction === "function") {
+      toastActionFn = opts.onAction;
+      ui.toastAction.textContent = String(opts.actionLabel);
+      ui.toastAction.hidden = false;
+      ui.toast.classList.add("has-action");
+    } else {
+      toastActionFn = null;
+      ui.toastAction.hidden = true;
+      ui.toast.classList.remove("has-action");
+    }
+  }
   ui.toast.classList.remove("show");
   // 强制回流以重启动画：右上角滑入，顶部进度条走完后缩回
   void ui.toast.offsetWidth;
   ui.toast.style.setProperty("--toast-dur", `${dur}ms`);
   ui.toast.classList.add("show");
-  clearTimeout(toastTimer);
-  const seq = ++toastSeq;
+  const seq = toastSeq;
   toastTimer = setTimeout(() => {
     if (seq !== toastSeq) return;
+    toastActionFn = null;
     ui.toast.classList.remove("show");
+    if (ui.toastAction) ui.toastAction.hidden = true;
   }, dur);
+}
+
+if (ui.toastAction) {
+  ui.toastAction.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    const fn = toastActionFn;
+    hideToast();
+    if (fn) fn();
+  });
 }
 
 function fitLine(el, maxPx, minPx) {
@@ -1012,7 +1170,7 @@ function setPalette(target, dur = 1100, instant = false) {
 function updatePalette(now) {
   if (palAnim.start < 0 || !palInited) return;
   // easeInOutQuad：起步收尾都柔和，避免颜色变化“啪”地一下；低性能/关闭色调渐变时直接到位
-  const p = amllSettings.lowPerf || amllSettings.paletteAnim === false
+  const p = isLowPerf() || amllSettings.paletteAnim === false
     ? 1
     : palAnim.dur > 0
       ? Math.min(1, Math.max(0, (now - palAnim.start) / palAnim.dur))
@@ -1036,7 +1194,7 @@ function applyHues(base) {
     h2: (h1 + 44) % 360,
     h3: (h1 + 340) % 360,
     r, g, b,
-  }, amllSettings.lowPerf || amllSettings.paletteAnim === false ? 0 : 1100);
+  }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
 }
 
 function applyPalette(title, artist) {
@@ -1101,7 +1259,7 @@ function extractPalette(img) {
         h2: (h1 + 44) % 360,
         h3: (h1 + 340) % 360,
         r: ar, g: ag, b: ab,
-      }, amllSettings.lowPerf || amllSettings.paletteAnim === false ? 0 : 1100);
+      }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
     }
   } catch {
     applyPalette(lastTitle, lastArtist);
@@ -1301,7 +1459,7 @@ function applyFull(data) {
     // 标签页在后台（焦点不在本页）时切歌：跳过换碟动画，清掉可能残留的换碟状态，切回来不补播
     if (document.hidden) {
       visual.cancelTrackSwap();
-    } else if (canSwap && data.title && amllSettings.swapAnim && !amllSettings.lowPerf) {
+    } else if (canSwap && data.title && amllSettings.swapAnim && !isLowPerf()) {
       visual.startTrackSwap(pendingSwapDir || "next");
     }
     pendingSwapDir = null;
@@ -1802,10 +1960,48 @@ for (const input of ui.cfgInputs) {
     await patchBackendConfig(payload, t("已保存 {label} 基础偏移 {val}ms 到 config.json", { label, val }));
   });
 }
+function closeWebUiConfirm() {
+  if (ui.confirmWebUi) ui.confirmWebUi.classList.add("hidden");
+}
+if (ui.confirmWebUiCancel) ui.confirmWebUiCancel.addEventListener("click", closeWebUiConfirm);
+if (ui.confirmWebUi) {
+  ui.confirmWebUi.addEventListener("click", (evt) => {
+    if (evt.target === ui.confirmWebUi) closeWebUiConfirm();
+  });
+}
+if (ui.confirmWebUiOk) {
+  ui.confirmWebUiOk.addEventListener("click", async () => {
+    closeWebUiConfirm();
+    const ok = await patchBackendConfig(
+      { webui_enabled: false },
+      t("已关闭 WebUI 页面（config.json: webui_enabled=false）"),
+    );
+    if (ok) {
+      toast(t("WebUI 已关闭：刷新或重开网页将只开放 API，终端只显示歌词（可在此页立即改回）"), 6500, { force: true });
+    }
+  });
+}
+if (ui.setWebUiEnabled) {
+  ui.setWebUiEnabled.addEventListener("change", async () => {
+    const want = ui.setWebUiEnabled.checked;
+    if (!want) {
+      // 先恢复勾选，二次确认后才真正写 config.json
+      ui.setWebUiEnabled.checked = true;
+      ui.confirmWebUi.classList.remove("hidden");
+      return;
+    }
+    const ok = await patchBackendConfig(
+      { webui_enabled: true },
+      t("已开启 WebUI 页面（config.json: webui_enabled=true）"),
+    );
+    if (ok) toast(t("WebUI 页面已开启"), 2000);
+    else ui.setWebUiEnabled.checked = backendConfig ? backendConfig.webui_enabled !== false : false;
+  });
+}
 if (ui.cfgConsoleMode) {
   ui.cfgConsoleMode.addEventListener("click", async (evt) => {
     const btn = evt.target.closest(".seg-btn");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const mode = btn.dataset.mode === "log" ? "log" : "lyrics";
     if (backendConfig && backendConfig.console_mode === mode) return;
     const ok = await patchBackendConfig(
@@ -1824,6 +2020,7 @@ for (const [key, input] of [
   ["fillTrans", ui.setFillTrans],
   ["autoHide", ui.setAutoHide],
   ["toast", ui.setToast],
+  ["keepAwake", ui.setKeepAwake],
   ["immersive", ui.setImmersive],
   ["immTopbar", ui.setImmTopbar],
   ["immMeta", ui.setImmMeta],
@@ -1845,8 +2042,19 @@ for (const [key, input] of [
   ["cardAura", ui.setAura],
   ["swapAnim", ui.setSwapAnim],
   ["lowPerf", ui.setLowPerf],
+  ["compatMode", ui.setCompatMode],
+  ["perfGuard", ui.setPerfGuard],
 ]) {
-  if (input) input.addEventListener("change", () => updateAmllSetting(key, input.checked));
+  if (input) {
+    input.addEventListener("change", () => {
+      if (key === "lowPerf" || key === "compatMode") manualPerfOverrideAt = performance.now();
+      updateAmllSetting(key, input.checked);
+      if (key === "perfGuard" && input.checked) {
+        // 重新开启监测时给出 3 秒预热
+        guardActive = false;
+      }
+    });
+  }
 }
 
 // 歌词字体选择 / 扫描本机字体
@@ -1964,6 +2172,13 @@ window.addEventListener("dragstart", (evt) => {
 });
 
 window.addEventListener("keydown", (evt) => {
+  if (ui.confirmWebUi && !ui.confirmWebUi.classList.contains("hidden")) {
+    if (evt.key === "Escape") {
+      evt.preventDefault();
+      closeWebUiConfirm();
+    }
+    return;
+  }
   if (!ui.confirmReset.classList.contains("hidden")) {
     if (evt.key === "Escape") {
       evt.preventDefault();
@@ -2026,29 +2241,57 @@ function updateBpmHint(frame) {
   }
 }
 
-const specEs = new EventSource("/api/spectrum");
-specEs.onmessage = (ev) => {
-  if (amllSettings.lowPerf) return;
-  try {
-    const frame = JSON.parse(ev.data);
-    visual.setSpectrum(frame);
-    updateBpmHint(frame);
-  } catch {
-    /* ignore */
+// 频谱 SSE：低性能/兼容模式直接关闭连接，连网络收包都不进浏览器；恢复时自动重连
+let specEs = null;
+function syncSpectrumStream() {
+  const want = !isLowPerf() && (amllSettings.spectrum !== false || !!amllSettings.beatPulse);
+  if (!want) {
+    if (specEs) {
+      try {
+        specEs.close();
+      } catch {
+        /* ignore */
+      }
+      specEs = null;
+    }
+    return;
   }
-};
+  if (specEs) return;
+  specEs = new EventSource("/api/spectrum");
+  specEs.onmessage = (ev) => {
+    if (isLowPerf()) return;
+    try {
+      const frame = JSON.parse(ev.data);
+      visual.setSpectrum(frame);
+      updateBpmHint(frame);
+    } catch {
+      /* ignore */
+    }
+  };
+}
 
 for (const evt of ["pointermove", "pointerdown", "touchstart", "wheel"]) {
   window.addEventListener(evt, armChromeIdle, { passive: true });
 }
 window.addEventListener("keydown", armChromeIdle);
 document.addEventListener("visibilitychange", () => {
+  guardActive = false;
   if (document.hidden) {
     clearTimeout(chromeIdleTimer);
     chromeIdleTimer = 0;
   } else {
     armChromeIdle();
+    syncWakeLock();
   }
+});
+window.addEventListener("focus", () => {
+  guardWindowFocused = true;
+  guardActive = false;
+});
+window.addEventListener("blur", () => {
+  // 打开系统文件对话框、Alt+Tab 切窗、拖窗口都会 blur：期间不做帧率判定，避免误判
+  guardWindowFocused = false;
+  guardActive = false;
 });
 
 const es = new EventSource("/api/events");
@@ -2070,12 +2313,144 @@ es.onerror = () => {
   if (!clock.loaded) setMessage(t("连接中断，正在重试…"));
 };
 
+// ===== 性能自动监测：只针对持续低帧 / 持续卡死，短时抖动一律不拦 =====
+// - <15 FPS：连续 10 个约 1s 窗口都 <15 才提示开启低性能（带一键开启按钮），提示后冷却 5 分钟
+// - <5 FPS 或卡死：连续 5 个约 1s 窗口都 <5 或持续无响应满 5 秒才强制切兼容模式
+// - 页面隐藏、窗口失焦（文件选择框 / 切窗 / 拖窗口）不计时，恢复后预热 3 秒
+const GUARD_LOW_FPS = 15;
+const GUARD_LOW_HOLD = 10;
+const GUARD_SEVERE_FPS = 5;
+const GUARD_SEVERE_HOLD = 5;
+const GUARD_STALL_MS = 5000;
+const GUARD_WARMUP_MS = 3000;
+const GUARD_PROMPT_COOLDOWN_MS = 5 * 60 * 1000;
+const GUARD_MANUAL_COOLDOWN_MS = 60 * 1000;
+let manualPerfOverrideAt = -1e9;
+let guardActive = false;
+let guardWindowFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+let guardStartAt = 0;
+let guardBucketStart = 0;
+let guardBucketFrames = 0;
+let guardPrevRafAt = 0;
+let guardBuckets = [];
+let guardNextPromptAt = 0;
+let guardLastAutoAt = -1e9;
+let guardLastUiAt = 0;
+let guardLastFps = 0;
+
+function resetGuardWindow(now) {
+  guardActive = true;
+  guardStartAt = now;
+  guardBucketStart = now;
+  guardBucketFrames = 0;
+  guardPrevRafAt = now;
+  guardBuckets = [];
+}
+
+function updatePerfGuardUi(now, force = false) {
+  if (!force && now - guardLastUiAt < 1000) return;
+  guardLastUiAt = now;
+  if (ui.fpsValue) ui.fpsValue.textContent = t("当前帧率：{fps} FPS", { fps: guardLastFps || "--" });
+  if (ui.perfHint) {
+    if (amllSettings.perfGuard === false) {
+      ui.perfHint.textContent = t("自动监测已关闭。手动开关说明：连续 10 秒低于 15 FPS 提示开启低性能；连续 5 秒低于 5 FPS 或卡死 5 秒强制切兼容模式。");
+    } else if (isCompat()) {
+      ui.perfHint.textContent = t("兼容模式运行中（自动监测仍会保护但不重复切换）");
+    } else {
+      ui.perfHint.textContent = t("自动监测中（当前约 {fps} FPS）：连续 10 秒 <15 FPS 提示开启低性能；连续 5 秒 <5 FPS 或卡死 5 秒强制切兼容模式", { fps: guardLastFps || "--" });
+    }
+  }
+}
+
+function forceCompatFromGuard(message) {
+  const now = performance.now();
+  guardLastAutoAt = now;
+  if (!amllSettings.compatMode) updateAmllSetting("compatMode", true);
+  resetGuardWindow(now);
+  toast(message, 7500, { force: true });
+  updatePerfGuardUi(now, true);
+}
+
+function guardFrame(now) {
+  requestAnimationFrame(guardFrame);
+  if (document.hidden || !guardWindowFocused || amllSettings.perfGuard === false) {
+    guardActive = false;
+    return;
+  }
+  if (!guardActive) {
+    resetGuardWindow(now);
+    updatePerfGuardUi(now, true);
+    return;
+  }
+  const rawGap = now - guardPrevRafAt;
+  guardPrevRafAt = now;
+  // 持续无响应满 5 秒（排除切后台/失焦/预热期）：强制兼容模式
+  if (rawGap >= GUARD_STALL_MS && now - guardStartAt >= GUARD_WARMUP_MS) {
+    if (now - guardLastAutoAt >= GUARD_MANUAL_COOLDOWN_MS && now - manualPerfOverrideAt >= GUARD_MANUAL_COOLDOWN_MS) {
+      forceCompatFromGuard(t("页面持续卡死超过 {s} 秒，已自动强制切换到兼容模式", { s: Math.round(rawGap / 1000) }));
+    } else {
+      resetGuardWindow(now);
+    }
+    return;
+  }
+  guardBucketFrames++;
+  const bucketDur = now - guardBucketStart;
+  if (bucketDur >= 1000) {
+    const fps = (guardBucketFrames * 1000) / bucketDur;
+    guardLastFps = Math.max(1, Math.round(fps));
+    guardBuckets.push(fps);
+    if (guardBuckets.length > GUARD_LOW_HOLD) guardBuckets.shift();
+    guardBucketStart = now;
+    guardBucketFrames = 0;
+    updatePerfGuardUi(now);
+
+    if (now - guardStartAt < GUARD_WARMUP_MS) return;
+    if (now - manualPerfOverrideAt < GUARD_MANUAL_COOLDOWN_MS) return;
+
+    // 1) 持续严重低帧：<5 FPS 连续 5 秒
+    if (guardBuckets.length >= GUARD_SEVERE_HOLD) {
+      const sev = guardBuckets.slice(-GUARD_SEVERE_HOLD);
+      if (sev.every((v) => v < GUARD_SEVERE_FPS)) {
+        if (now - guardLastAutoAt >= GUARD_MANUAL_COOLDOWN_MS) {
+          forceCompatFromGuard(t("页面已连续约 5 秒低于 5 FPS（当前约 {fps} FPS），已自动强制切换到兼容模式", { fps: guardLastFps }));
+        }
+        return;
+      }
+    }
+
+    // 2) 持续低帧：<15 FPS 连续 10 秒且当前不在低性能/兼容模式 → 建议开启（带按钮）
+    if (!isLowPerf() && guardBuckets.length >= GUARD_LOW_HOLD && now >= guardNextPromptAt) {
+      const low = guardBuckets.slice(-GUARD_LOW_HOLD);
+      const avg = low.reduce((a, b) => a + b, 0) / low.length;
+      if (avg < GUARD_LOW_FPS && low.every((v) => v < GUARD_LOW_FPS)) {
+        guardNextPromptAt = now + GUARD_PROMPT_COOLDOWN_MS;
+        toast(
+          t("页面已持续约 10 秒低于 15 FPS（均值 {avg} FPS），建议开启低性能模式", { avg: Math.round(avg) }),
+          10000,
+          {
+            force: true,
+            actionLabel: t("开启低性能"),
+            onAction: () => {
+              manualPerfOverrideAt = performance.now();
+              amllSettings.lowPerf = true;
+              saveAmllSettings();
+              applyAmllSettings();
+              toast(t("已开启低性能模式"), 2200);
+            },
+          },
+        );
+      }
+    }
+  }
+}
+
 function tick(now) {
   requestAnimationFrame(tick);
   const playing = clock.playing;
-  const lowPerf = !!amllSettings.lowPerf;
-  // 低性能模式降频刷新（播放约 30fps / 暂停 8fps），逐字高亮仍按时间推进
-  const minStep = lowPerf ? (playing ? 33 : 120) : playing ? 8 : 32;
+  const lowPerf = isLowPerf();
+  const compat = isCompat();
+  // 兼容模式约 15fps（暂停 5fps），低性能模式约 30fps（暂停 8fps）；逐字高亮仍按时间推进
+  const minStep = compat ? (playing ? 66 : 200) : lowPerf ? (playing ? 33 : 120) : playing ? 8 : 32;
   if (now - lastTickAt < minStep) return;
   lastTickAt = now;
   updatePalette(now);
@@ -2125,14 +2500,15 @@ function tick(now) {
   visual.update(now, dt / 1000, {
     playing,
     lowPerf,
-    beatPulse: amllSettings.beatPulse,
+    compat,
+    beatPulse: !lowPerf && amllSettings.beatPulse,
     flashGain: amllSettings.flashGain,
-    spectrum: amllSettings.spectrum,
-    card3d: amllSettings.card3d !== false,
-    cardSway: amllSettings.cardSway,
+    spectrum: !lowPerf && amllSettings.spectrum,
+    card3d: !lowPerf && amllSettings.card3d !== false,
+    cardSway: !compat && amllSettings.cardSway,
     swayAmp: amllSettings.swayAmp,
-    vinylSpin: amllSettings.vinylSpin,
-    swapAnim: amllSettings.swapAnim,
+    vinylSpin: !compat && amllSettings.vinylSpin,
+    swapAnim: !lowPerf && amllSettings.swapAnim,
   });
 }
 
@@ -2142,3 +2518,4 @@ if (amllSettings.immersive) {
   setTimeout(() => toast(t("沉浸模式已开启 · {hint}", { hint: immersiveExitHint() }), 2800), 500);
 }
 requestAnimationFrame(tick);
+requestAnimationFrame(guardFrame);

@@ -492,19 +492,14 @@ export function createVisual(onToggle) {
     const sec = now / 1000;
     const lowPerf = !!(info && info.lowPerf);
 
-    // 低性能模式：不做任何视觉特效与动画（CSS 同时把卡片切成静态 2D 封面）
+    // 低性能/兼容模式：不做律动、频谱、光晕/反光逐帧更新、3D 与换碟动画
     if (lowPerf) {
       if (swap.active) finishTrackSwap();
-      st.hov = 0;
-      st.rx = 0;
-      st.ry = 0;
-      st.spd = 0;
       fx.wash = 0;
-      if (cardRig && cardRig.style.transform) cardRig.style.transform = "";
       if (glare && glare.style.transform) glare.style.transform = "";
       if (beatFlash) {
         if (beatFlash.style.opacity !== "0") beatFlash.style.opacity = "0";
-        beatFlash.style.transform = "scale(1)";
+        if (beatFlash.style.transform !== "scale(1)") beatFlash.style.transform = "scale(1)";
       }
       if (cardAura && cardAura.style.transform) cardAura.style.transform = "";
       if (spec.barsTarget) spec.barsTarget.fill(0);
@@ -513,6 +508,44 @@ export function createVisual(onToggle) {
       if (sx.dirty && sctx && sx.w > 0 && sx.h > 0) {
         sctx.clearRect(0, 0, sx.w, sx.h);
         sx.dirty = false;
+      }
+
+      // 兼容模式：卡片彻底静止，只留静态方形封面
+      if (info && info.compat) {
+        st.hov = 0;
+        st.rx = 0;
+        st.ry = 0;
+        st.spd = 0;
+        if (cardRig && cardRig.style.transform) cardRig.style.transform = "";
+        if (vinylDisc && vinylDisc.style.rotate) vinylDisc.style.rotate = "";
+        return;
+      }
+
+      // 低性能模式：保留温和的 2D 平面摇摆 + 黑胶慢转（只改 2 个元素的 transform/rotate，GPU 合成即可）
+      const lpSwayOn = !(info && info.cardSway === false);
+      let lpAmp = Number(info && info.swayAmp);
+      if (!Number.isFinite(lpAmp)) lpAmp = 1;
+      lpAmp = clamp(lpAmp, 0, 2);
+      const lpSway = lpSwayOn && lpAmp > 0.001;
+      const lpAm = SW * 0.5 * lpAmp;
+      const ty = lpSway ? Math.sin((sec * Math.PI * 2) / 9.0) * lpAm : 0;
+      const tx = lpSway ? Math.sin((sec * Math.PI * 2) / 13.0 + 1) * lpAm * 0.2 : 0;
+      const lpRotK = Math.min(1, dt * 5);
+      st.rx += (tx - st.rx) * lpRotK;
+      st.ry += (ty - st.ry) * lpRotK;
+      if (cardRig) {
+        const dx2 = st.ry * 0.5;
+        const rot2 = st.ry * 0.4 + st.rx * 0.4;
+        const nextT = `translate3d(${dx2.toFixed(2)}%, 0%, 0) rotate(${rot2.toFixed(2)}deg)`;
+        if (cardRig.style.transform !== nextT) cardRig.style.transform = nextT;
+      }
+      const lpSpinOn = !(info && info.vinylSpin === false);
+      st.spd += ((playing && lpSpinOn ? 40 : 0) - st.spd) * Math.min(1, dt * (playing ? 3 : 1.6));
+      if (st.spd < 0.02) st.spd = 0;
+      st.ang = (st.ang + st.spd * dt) % 360;
+      if (vinylDisc) {
+        const nextR = st.ang.toFixed(1) + "deg";
+        if (vinylDisc.style.rotate !== nextR) vinylDisc.style.rotate = nextR;
       }
       return;
     }
