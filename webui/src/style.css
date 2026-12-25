@@ -1488,8 +1488,12 @@ input[type="range"]::-moz-range-thumb {
 /* 极光光团：本身已是柔和径向渐变，不再叠加 96px 高斯模糊与全屏 screen 混合，只保留纯 transform 漂移 */
 .bg-aurora {
   position: absolute;
+  /* 400px 小纹理 + transform scale 放大到旧版 96vmax 视觉尺寸；
+     用中心点定位（margin -200px），保证缩放后的圆团中心与旧版 left/top 一致：
+     a 中心 (34vmax, 22vmax)，b 中心 (100% - 30vmax, 100% - 18vmax) */
   width: 400px;
   height: 400px;
+  margin: -200px 0 0 -200px;
   border-radius: 50%;
   opacity: 0.56;
   transform: scale(var(--bg-aurora-scale, 4.61));
@@ -1498,8 +1502,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .bg-aurora-a {
-  left: -14vmax;
-  top: -26vmax;
+  left: 34vmax;
+  top: 22vmax;
   background: radial-gradient(
     circle at 50% 50%,
     rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.58) 0%,
@@ -1510,8 +1514,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .bg-aurora-b {
-  right: -18vmax;
-  bottom: -30vmax;
+  left: calc(100% - 30vmax);
+  top: calc(100% - 18vmax);
   background: radial-gradient(
     circle at 50% 50%,
     hsla(var(--h2), 78%, 58%, 0.52) 0%,

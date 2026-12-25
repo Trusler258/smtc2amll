@@ -1276,9 +1276,23 @@ function buildCoverBlurDataUrl(img, bgBlur) {
     const sigma = Math.max(0.4, Math.min(30, cssBlurPx * OUT / layerPx));
     if (typeof octx.filter === "string") {
       octx.filter = `blur(${sigma.toFixed(2)}px) saturate(1.85) brightness(0.72)`;
-      // 略微放大 overscan，避免高斯模糊在画布边缘采样到透明区域发黑
+      // 边缘 clamp（pad 区域拉伸边缘像素）后再按 1:1 绘制，避免高斯模糊在画布边缘采样到透明区域发黑；
+      // 注意不能把整张图放大画到 overscan 区域，那样会改变封面构图比例
       const pad = Math.min(24, Math.max(2, Math.ceil(sigma * 3)));
-      octx.drawImage(base, 0, 0, OUT, OUT, -pad, -pad, OUT + pad * 2, OUT + pad * 2);
+      const padded = document.createElement("canvas");
+      padded.width = OUT + pad * 2;
+      padded.height = OUT + pad * 2;
+      const pctx = padded.getContext("2d");
+      pctx.drawImage(base, pad, pad);
+      pctx.drawImage(base, 0, 0, 1, OUT, 0, pad, pad, OUT);
+      pctx.drawImage(base, OUT - 1, 0, 1, OUT, pad + OUT, pad, pad, OUT);
+      pctx.drawImage(base, 0, 0, OUT, 1, pad, 0, OUT, pad);
+      pctx.drawImage(base, 0, OUT - 1, OUT, 1, pad, pad + OUT, OUT, pad);
+      pctx.drawImage(base, 0, 0, 1, 1, 0, 0, pad, pad);
+      pctx.drawImage(base, OUT - 1, 0, 1, 1, pad + OUT, 0, pad, pad);
+      pctx.drawImage(base, 0, OUT - 1, 1, 1, 0, pad + OUT, pad, pad);
+      pctx.drawImage(base, OUT - 1, OUT - 1, 1, 1, pad + OUT, pad + OUT, pad, pad);
+      octx.drawImage(padded, -pad, -pad);
     } else {
       // 极旧浏览器无 canvas filter：降采样 + 手动 saturate/brightness 近似
       const sm = document.createElement("canvas");
