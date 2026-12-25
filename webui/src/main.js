@@ -599,6 +599,14 @@ function refreshLanguageUI() {
   refreshTrackLanguage();
 }
 
+// 背景流动层 / 极光按 400px 小纹理渲染，再用 CSS scale 放大到旧版视觉尺寸（140vmax / 96vmax）。
+// 预模糊源图只有 160×160，放大后观感一致，但合成层纹理显存从上百 MB 降到约 1MB。
+function updateBackdropScale() {
+  const vmax = Math.max(window.innerWidth || 1920, window.innerHeight || 1080) / 100;
+  root.style.setProperty("--bg-blob-scale", ((140 * vmax) / 400).toFixed(4));
+  root.style.setProperty("--bg-aurora-scale", ((96 * vmax) / 400).toFixed(4));
+}
+
 function applyAmllSettings() {
   const s = amllSettings;
   const lp = isLowPerf();
@@ -2507,6 +2515,7 @@ window.addEventListener("blur", () => {
 });
 
 window.addEventListener("resize", () => {
+  updateBackdropScale();
   fitTrackText();
   scheduleCenterShift();
 });
@@ -2728,6 +2737,7 @@ function tick(now) {
 }
 
 loadAmllSettings();
+updateBackdropScale();
 applyAmllSettings();
 if (amllSettings.immersive) {
   setTimeout(() => toast(t("沉浸模式已开启 · {hint}", { hint: immersiveExitHint() }), 2800), 500);
