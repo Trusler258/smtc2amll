@@ -1434,11 +1434,12 @@ input[type="range"]::-moz-range-thumb {
    封面未就绪/生成失败时回退到封面取色的径向渐变光团。 */
 .amll-backdrop i {
   position: absolute;
-  width: 128vmax;
-  height: 128vmax;
+  /* 与旧版保持一致：140vmax 铺满四角，只漂移不变形 */
+  width: 140vmax;
+  height: 140vmax;
   left: 50%;
   top: 50%;
-  margin: -64vmax 0 0 -64vmax;
+  margin: -70vmax 0 0 -70vmax;
   background-image: var(--cover-blur, radial-gradient(
     circle at 50% 50%,
     hsl(var(--h1) 84% 54% / 0.78) 0%,
@@ -1449,7 +1450,7 @@ input[type="range"]::-moz-range-thumb {
   background-size: cover;
   background-repeat: no-repeat;
   border-radius: 42% 58% 55% 45% / 49% 45% 55% 51%;
-  opacity: var(--bg-glow-o, 0.6);
+  opacity: 0.6;
   animation: bg-flow-a calc(17s * var(--bg-dur-scale, 1)) linear infinite;
   transform: translateZ(0);
   backface-visibility: hidden;
@@ -1467,7 +1468,7 @@ input[type="range"]::-moz-range-thumb {
   ));
   animation-name: bg-flow-b;
   animation-duration: calc(21s * var(--bg-dur-scale, 1));
-  opacity: calc(var(--bg-glow-o, 0.6) * 0.9);
+  opacity: 0.54;
 }
 
 .amll-backdrop i:nth-child(3) {
@@ -1480,7 +1481,7 @@ input[type="range"]::-moz-range-thumb {
   ));
   animation-name: bg-flow-c;
   animation-duration: calc(26s * var(--bg-dur-scale, 1));
-  opacity: calc(var(--bg-glow-o, 0.6) * 0.84);
+  opacity: 0.5;
 }
 
 /* 极光光团：本身已是柔和径向渐变，不再叠加 96px 高斯模糊与全屏 screen 混合，只保留纯 transform 漂移 */

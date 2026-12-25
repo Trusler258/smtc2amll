@@ -510,8 +510,7 @@ function syncSettingsUI() {
   ui.valAlignPos.textContent = `${Math.round(s.alignPos * 100)}%`;
   ui.valFontSize.textContent = `${Math.round(s.fontSize * 100)}%`;
   ui.valLineWidth.textContent = `${Math.round(s.lineWidth * 100)}%`;
-  const bgSoftPct = Math.round(Math.max(0, Math.min(1, (Number(s.bgBlur) - 20) / 140)) * 100);
-  ui.valBgBlur.textContent = `${bgSoftPct}%`;
+  ui.valBgBlur.textContent = `${Math.round(s.bgBlur)}px`;
   ui.valFlashGain.textContent = `${Math.round(fg * 100)}%`;
   ui.valLyricLead.textContent = `${Math.round(lead)}ms`;
   ui.valBgSpeed.textContent = `${Math.round(bgSpeed * 100)}%`;
@@ -637,10 +636,8 @@ function applyAmllSettings() {
   root.style.setProperty("--amll-font-scale", String(s.fontSize));
   root.style.setProperty("--amll-line-aspect", String(s.lineWidth));
   root.style.setProperty("--bg-blur", `${s.bgBlur}px`);
-  // 「背景模糊」滑块现在控制封面取色光团的柔和程度：数值越大，光团越淡越朦胧（无需 GPU 模糊滤镜）
-  const bgSoft = Math.max(0, Math.min(1, (Number(s.bgBlur) - 20) / 140));
-  // 默认 0.60 对应旧版三层封面模糊层的 0.60 / 0.54 / 0.50；滑块越大越淡越朦胧
-  root.style.setProperty("--bg-glow-o", (0.78 - bgSoft * 0.36).toFixed(3));
+  // 「背景模糊」沿用旧语义（px）：重算预模糊小图的高斯半径，保持与旧版一致的虚化程度
+  scheduleCoverBlurRebuild();
   const lyricFont = cleanFontName(s.lyricFont);
   if (lyricFont) {
     root.style.setProperty(
@@ -1234,105 +1231,116 @@ function rgbToHsl(r, g, b) {
 }
 
 function clearCoverBlur() {
+  lastCoverImg = null;
   root.style.removeProperty("--cover-blur");
 }
 
-// 旧版背景的「封面模糊流动」观感来自大图 + CSS blur；这里改为一次性在 canvas 里生成
-// 24×24 → 64×64 的预模糊小图（已烘焙 saturate 1.85 / brightness 0.72），CSS 背景双线性放大。
-// 效果接近原来的封面模糊色场，但只是一张几 KB 的小纹理：零 GPU filter、几乎零显存/采样成本。
-function buildCoverBlurDataUrl(img) {
+let lastCoverImg = null;
+let coverBlurTimer = 0;
+
+// 与旧版 CSS filter 等价：filter: blur(bgBlur*0.73px) saturate(1.85) brightness(0.72)
+// 旧版直接对 140vmax 的封面大图做 GPU 模糊；这里换封面 / 改「背景模糊」时在 canvas 里
+// 以 160×160 小图一次性烘焙同样的滤镜（canvas ctx.filter 与 CSS filter 同一套算法与顺序），
+// 页面里只把这张几 KB~十几 KB 的小图双线性放大，颜色与旧版一致但零 GPU blur。
+function buildCoverBlurDataUrl(img, bgBlur) {
   try {
-    const S = 24;
-    const sm = document.createElement("canvas");
-    sm.width = S;
-    sm.height = S;
-    const sctx = sm.getContext("2d", { willReadFrequently: true });
-    sctx.drawImage(img, 0, 0, S, S);
-    const sd = sctx.getImageData(0, 0, S, S);
-    const d = sd.data;
-    const tmp = new Uint8ClampedArray(d);
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let n = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          const yy = Math.min(S - 1, Math.max(0, y + dy));
-          for (let dx = -1; dx <= 1; dx++) {
-            const xx = Math.min(S - 1, Math.max(0, x + dx));
-            const j = (yy * S + xx) * 4;
-            r += tmp[j];
-            g += tmp[j + 1];
-            b += tmp[j + 2];
-            n++;
-          }
-        }
-        r /= n;
-        g /= n;
-        b /= n;
-        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const i = (y * S + x) * 4;
-        d[i] = Math.max(0, Math.min(255, (l + (r - l) * 1.85) * 0.72));
-        d[i + 1] = Math.max(0, Math.min(255, (l + (g - l) * 1.85) * 0.72));
-        d[i + 2] = Math.max(0, Math.min(255, (l + (b - l) * 1.85) * 0.72));
-        d[i + 3] = 255;
-      }
-    }
-    sctx.putImageData(sd, 0, 0);
+    const OUT = 160;
+    const iw = img.naturalWidth || img.width || 0;
+    const ih = img.naturalHeight || img.height || 0;
+    if (!iw || !ih) return "";
+    const base = document.createElement("canvas");
+    base.width = OUT;
+    base.height = OUT;
+    const bctx = base.getContext("2d");
+    // 按 CSS background-size: cover 的方式居中裁成正方形再绘制（不拉伸变形）
+    const side = Math.min(iw, ih);
+    const sx = (iw - side) / 2;
+    const sy = (ih - side) / 2;
+    bctx.drawImage(img, sx, sy, side, side, 0, 0, OUT, OUT);
+
     const out = document.createElement("canvas");
-    out.width = 64;
-    out.height = 64;
+    out.width = OUT;
+    out.height = OUT;
     const octx = out.getContext("2d");
-    octx.imageSmoothingEnabled = true;
-    octx.imageSmoothingQuality = "high";
-    octx.drawImage(sm, 0, 0, 64, 64);
+    // 旧版 blur 的 px 是作用在 140vmax 图层上的 CSS px；换算到 160px 画布上的高斯 sigma
+    const layerPx = Math.max(320, Math.max(window.innerWidth || 1920, window.innerHeight || 1080) * 1.4);
+    const cssBlurPx = (Number(bgBlur) || 90) * 0.73;
+    const sigma = Math.max(0.4, Math.min(30, cssBlurPx * OUT / layerPx));
+    if (typeof octx.filter === "string") {
+      octx.filter = `blur(${sigma.toFixed(2)}px) saturate(1.85) brightness(0.72)`;
+      // 略微放大 overscan，避免高斯模糊在画布边缘采样到透明区域发黑
+      const pad = Math.min(24, Math.max(2, Math.ceil(sigma * 3)));
+      octx.drawImage(base, 0, 0, OUT, OUT, -pad, -pad, OUT + pad * 2, OUT + pad * 2);
+    } else {
+      // 极旧浏览器无 canvas filter：降采样 + 手动 saturate/brightness 近似
+      const sm = document.createElement("canvas");
+      sm.width = 24;
+      sm.height = 24;
+      const sctx = sm.getContext("2d", { willReadFrequently: true });
+      sctx.drawImage(base, 0, 0, 24, 24);
+      const sd = sctx.getImageData(0, 0, 24, 24);
+      const d = sd.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        d[i] = Math.max(0, Math.min(255, (l + (d[i] - l) * 1.85) * 0.72));
+        d[i + 1] = Math.max(0, Math.min(255, (l + (d[i + 1] - l) * 1.85) * 0.72));
+        d[i + 2] = Math.max(0, Math.min(255, (l + (d[i + 2] - l) * 1.85) * 0.72));
+      }
+      sctx.putImageData(sd, 0, 0);
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
+      octx.drawImage(sm, 0, 0, OUT, OUT);
+    }
     return out.toDataURL("image/png");
   } catch {
     return "";
   }
 }
 
-// 从封面取色：加权平均色作主色 h1 / 强调色，再按 30° 色相桶挑出封面里真正存在的
-// 第二、第三主色（h2 / h3），让取色背景也能保留封面的多色层次与氛围。
+function rebuildCoverBlurNow() {
+  if (!lastCoverImg) return;
+  const url = buildCoverBlurDataUrl(lastCoverImg, amllSettings.bgBlur);
+  if (url) root.style.setProperty("--cover-blur", `url("${url}")`);
+}
+
+function scheduleCoverBlurRebuild() {
+  if (!lastCoverImg) return;
+  clearTimeout(coverBlurTimer);
+  coverBlurTimer = setTimeout(() => {
+    coverBlurTimer = 0;
+    rebuildCoverBlurNow();
+  }, 80);
+}
+
+// 封面取色（与优化前完全一致的旧逻辑）：
+// 16×16 加权平均色 → h1、h2 = h1+44、h3 = h1+340；强调色按平均色等比提亮到不超过 1.7 倍。
 function extractPalette(img) {
+  lastCoverImg = img;
   try {
-    const blurUrl = buildCoverBlurDataUrl(img);
-    if (blurUrl) root.style.setProperty("--cover-blur", `url("${blurUrl}")`);
-    else clearCoverBlur();
+    rebuildCoverBlurNow();
   } catch {
     clearCoverBlur();
   }
   try {
     const c = document.createElement("canvas");
-    c.width = 24;
-    c.height = 24;
+    c.width = 16;
+    c.height = 16;
     const ctx = c.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, 24, 24);
-    const d = ctx.getImageData(0, 0, 24, 24).data;
+    ctx.drawImage(img, 0, 0, 16, 16);
+    const d = ctx.getImageData(0, 0, 16, 16).data;
     let r = 0;
     let g = 0;
     let b = 0;
     let w = 0;
-    const bins = new Array(12).fill(0);
     for (let i = 0; i < d.length; i += 4) {
-      const pr = d[i];
-      const pg = d[i + 1];
-      const pb = d[i + 2];
-      const mx = Math.max(pr, pg, pb);
-      const mn = Math.min(pr, pg, pb);
+      const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+      const mn = Math.min(d[i], d[i + 1], d[i + 2]);
       const s = mx - mn + 12;
       const k = s * s * (mx > 40 ? 1 : 0.1);
-      r += pr * k;
-      g += pg * k;
-      b += pb * k;
+      r += d[i] * k;
+      g += d[i + 1] * k;
+      b += d[i + 2] * k;
       w += k;
-      if (mx - mn > 18 && mx > 48) {
-        const [ph] = rgbToHsl(pr, pg, pb);
-        if (Number.isFinite(ph)) {
-          bins[Math.floor((((ph % 360) + 360) % 360) / 30) % 12] += k;
-        }
-      }
     }
     if (!w) return;
     const v = [r / w, g / w, b / w];
@@ -1340,46 +1348,15 @@ function extractPalette(img) {
     const ar = Math.min(255, v[0] * f);
     const ag = Math.min(255, v[1] * f);
     const ab = Math.min(255, v[2] * f);
-    const [h, sat] = rgbToHsl(v[0], v[1], v[2]);
+    const [h] = rgbToHsl(v[0], v[1], v[2]);
     if (Number.isFinite(h)) {
       const h1 = ((h % 360) + 360) % 360;
-      let h2 = (h1 + 44) % 360;
-      let h3 = (h1 + 340) % 360;
-      const maxBin = Math.max(...bins);
-      if (maxBin > 0 && sat >= 8) {
-        const centers = bins.map((_, i) => i * 30 + 15);
-        const dist = (a, b2) => {
-          const dd = Math.abs(a - b2) % 360;
-          return dd > 180 ? 360 - dd : dd;
-        };
-        let best2 = -1;
-        let score2 = 0;
-        for (let i = 0; i < 12; i++) {
-          if (bins[i] < maxBin * 0.06) continue;
-          const dd = dist(centers[i], h1);
-          if (dd < 32) continue;
-          const sc = bins[i] * Math.pow(dd / 180, 1.15);
-          if (sc > score2) {
-            score2 = sc;
-            best2 = centers[i];
-          }
-        }
-        if (best2 >= 0) h2 = best2 % 360;
-        let best3 = -1;
-        let score3 = 0;
-        for (let i = 0; i < 12; i++) {
-          if (bins[i] < maxBin * 0.06) continue;
-          const dd = Math.min(dist(centers[i], h1), dist(centers[i], h2));
-          if (dd < 28) continue;
-          const sc = bins[i] * Math.pow(dd / 180, 1.1);
-          if (sc > score3) {
-            score3 = sc;
-            best3 = centers[i];
-          }
-        }
-        if (best3 >= 0) h3 = best3 % 360;
-      }
-      setPalette({ h1, h2, h3, r: ar, g: ag, b: ab }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
+      setPalette({
+        h1,
+        h2: (h1 + 44) % 360,
+        h3: (h1 + 340) % 360,
+        r: ar, g: ag, b: ab,
+      }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
     }
   } catch {
     applyPalette(lastTitle, lastArtist);
