@@ -135,6 +135,26 @@ def _full_key(full):
     )
 
 
+def _state_sig(state):
+    """轻量状态签名：只要这些字段 / 歌词文档对象没变，就不必重建整份 AMLL 歌词行。
+
+    之前 _sse 循环每 40ms 调一次 _build_full（含 build_amll_lines 全量重建），
+    即使什么都没变也在持续消耗 CPU / 制造垃圾；现在仅在签名变化时构建。
+    """
+    with state.lock:
+        s = state.snapshot()
+        doc = s.get("lyric_doc")
+        return (
+            s.get("gen"), s.get("lyric_gen"), s.get("lyric_status"), s.get("lyric_meta"),
+            bool(s.get("playing")), round(float(s.get("rate") or 1.0), 3),
+            float(s.get("duration_ms") or 0.0),
+            int(s.get("lyric_offset_ms") or 0), int(s.get("lyric_offset_delta_ms") or 0),
+            s.get("cover_ver"), bool(state.cover),
+            s.get("title") or "", s.get("artist") or "", s.get("album") or "", s.get("player") or "",
+            id(doc) if doc is not None else 0,
+        )
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # SSE 每 10ms 写一次小块，必须关掉 Nagle，避免小包等待 ACK 被延迟几十~几百 ms
@@ -464,16 +484,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         last_key = None
+        last_sig = None
         last_sync = 0.0
         try:
             self.wfile.write(b": connected\n\n")
             self.wfile.flush()
             while True:
-                full = _build_full(self.state)
-                key = _full_key(full)
+                sig = _state_sig(self.state)
                 now = time.monotonic()
-                if last_key is None or key != last_key:
-                    last_key = key
+                if last_key is None or sig != last_sig:
+                    last_sig = sig
+                    full = _build_full(self.state)
+                    last_key = _full_key(full)
                     payload = full
                     last_sync = now
                 elif now - last_sync >= 0.3:
@@ -500,24 +522,41 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         last_seq = -1
         last_t = 0.0
+        last_sent_t = 0.0
+        last_sent_rel = 1.0
         try:
             self.wfile.write(b": spectrum\n\n")
             self.wfile.flush()
             while True:
-                frame = spectrum.latest()
-                now = time.monotonic()
-                if frame["seq"] == last_seq:
-                    time.sleep(0.002)
+                seq_now = spectrum.current_seq()
+                if seq_now == last_seq:
+                    time.sleep(0.004)
                     continue
-                if not frame.get("active") and now - last_t < 0.5:
-                    time.sleep(0.002)
+                frame = spectrum.latest()
+                if frame["seq"] == last_seq:
+                    continue
+                now = time.monotonic()
+                active_now = bool(frame.get("active"))
+                if active_now:
+                    rel = float(frame.get("bass_rel") or 0.0)
+                    # 低音起音瞬间（bass_rel 明显抬升）不节流，按 10ms 帧立即推送，保住鼓点打击感
+                    onset = (rel - last_sent_rel >= 0.16) and (now - last_sent_t >= 0.010)
+                    # 其余画面合并到约 45fps 推送，前端频谱/律动靠平滑插值画面依然顺滑
+                    if not onset and (now - last_sent_t < 0.021):
+                        time.sleep(min(0.021 - (now - last_sent_t), 0.006))
+                        continue
+                elif now - last_t < 0.5:
+                    time.sleep(0.008)
                     continue
                 last_seq = frame["seq"]
                 last_t = now
+                last_sent_t = now
+                if active_now:
+                    last_sent_rel = rel
                 msg = "data: " + json.dumps(frame, ensure_ascii=False, separators=(",", ":")) + "\n\n"
                 self.wfile.write(msg.encode("utf-8"))
                 self.wfile.flush()
-                time.sleep(0.002)
+                time.sleep(0.003)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 

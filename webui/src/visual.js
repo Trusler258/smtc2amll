@@ -15,25 +15,25 @@ export function createVisual(onToggle) {
   // reduce，导致桌面端背景不流动、闪光不显示、唱片摆幅只剩 5.6°，而手机端正常。
   // 现在桌面与手机统一完整动效；需要关闭节拍闪动可用设置里的“背景律动”。
 
-  // 封面卡片厚度：一层层薄片叠出侧边
+  // 封面卡片厚度：4 层薄片叠出侧边（总厚度与 8 层版一致，3D 合成的子层数减半）
   const front = cardRig ? cardRig.querySelector(".album-front") : null;
   if (cardRig && front) {
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 4; i++) {
       const d = document.createElement("div");
       d.className = "album-layer";
-      d.style.transform = "translateZ(-" + (i * 1.4).toFixed(1) + "px)";
-      d.style.background = "hsl(240 9% " + (42 - i * 2.6).toFixed(1) + "%)";
+      d.style.transform = "translateZ(-" + (i * 2.8).toFixed(1) + "px)";
+      d.style.background = "hsl(240 9% " + (42 - i * 5.2).toFixed(1) + "%)";
       cardRig.insertBefore(d, front);
     }
   }
-  // 黑胶边缘厚度
+  // 黑胶边缘厚度：2 层（视觉厚度不变，减少 3D 子层）
   const vinylWrap = cardRig ? cardRig.querySelector(".vinyl-wrapper") : null;
   if (vinylWrap && vinylDisc) {
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 2; i++) {
       const d = document.createElement("div");
       d.className = "vinyl-rim";
-      d.style.transform = "translateZ(-" + (i * 1.0).toFixed(1) + "px)";
-      d.style.background = "hsl(240 6% " + (30 - i * 4).toFixed(1) + "%)";
+      d.style.transform = "translateZ(-" + (i * 2.0).toFixed(1) + "px)";
+      d.style.background = "hsl(240 6% " + (28 - i * 10).toFixed(1) + "%)";
       vinylWrap.insertBefore(d, vinylDisc);
     }
   }
@@ -56,7 +56,8 @@ export function createVisual(onToggle) {
 
   const SW = 7;    // 唱片左右摆幅（30.4° → 14° → 7°，约为上版一半）
   const st = { rx: 0, ry: 0, px: 0, py: 0, hov: 0, hovTarget: 0, ang: 0, spd: 0 };
-  let coverUrl = "";
+  // 每帧样式写入缓存：值没变就不碰 style，减少无效样式重算（节拍闪动关闭 / 静止时几乎零写入）
+  const wr = { card: "", glare: "", vinyl: "", flashOp: "", flashTf: "", aura: "" };
 
   // 音频分析帧（/api/spectrum）：用于背景律动与底部频谱线
   const spec = {
@@ -314,12 +315,6 @@ export function createVisual(onToggle) {
     });
   }
 
-  function setCover(url) {
-    if (!url || url === coverUrl) return;
-    coverUrl = url;
-    document.documentElement.style.setProperty("--cover", 'url("' + url + '")');
-  }
-
   function setPlaying(playing) {
     if (cardRig) cardRig.classList.toggle("is-paused", !playing);
     if (leftCol) leftCol.classList.toggle("is-playing", playing);
@@ -502,6 +497,12 @@ export function createVisual(onToggle) {
         if (beatFlash.style.transform !== "scale(1)") beatFlash.style.transform = "scale(1)";
       }
       if (cardAura && cardAura.style.transform) cardAura.style.transform = "";
+      // 进入低性能/兼容时重置写入缓存，退出后首帧会重新写一次正确样式
+      wr.card = "";
+      wr.glare = "";
+      wr.vinyl = "";
+      wr.flashTf = "";
+      wr.aura = "";
       if (spec.barsTarget) spec.barsTarget.fill(0);
       if (spec.barsSmooth) spec.barsSmooth.fill(0);
       sx.vis = 0;
@@ -518,6 +519,9 @@ export function createVisual(onToggle) {
         st.spd = 0;
         if (cardRig && cardRig.style.transform) cardRig.style.transform = "";
         if (vinylDisc && vinylDisc.style.rotate) vinylDisc.style.rotate = "";
+        wr.card = "";
+        wr.vinyl = "";
+        wr.glare = "";
         return;
       }
 
@@ -537,7 +541,10 @@ export function createVisual(onToggle) {
         const dx2 = st.ry * 0.5;
         const rot2 = st.ry * 0.4 + st.rx * 0.4;
         const nextT = `translate3d(${dx2.toFixed(2)}%, 0%, 0) rotate(${rot2.toFixed(2)}deg)`;
-        if (cardRig.style.transform !== nextT) cardRig.style.transform = nextT;
+        if (wr.card !== nextT) {
+          wr.card = nextT;
+          cardRig.style.transform = nextT;
+        }
       }
       const lpSpinOn = !(info && info.vinylSpin === false);
       st.spd += ((playing && lpSpinOn ? 40 : 0) - st.spd) * Math.min(1, dt * (playing ? 3 : 1.6));
@@ -545,7 +552,10 @@ export function createVisual(onToggle) {
       st.ang = (st.ang + st.spd * dt) % 360;
       if (vinylDisc) {
         const nextR = st.ang.toFixed(1) + "deg";
-        if (vinylDisc.style.rotate !== nextR) vinylDisc.style.rotate = nextR;
+        if (wr.vinyl !== nextR) {
+          wr.vinyl = nextR;
+          vinylDisc.style.rotate = nextR;
+        }
       }
       return;
     }
@@ -570,29 +580,38 @@ export function createVisual(onToggle) {
     // 2D 唱片盒：只做平面水平平移 + 平面旋转，不做 rotateX/rotateY 透视倾斜
     const card3d = !(info && info.card3d === false);
     if (cardRig) {
-      if (card3d) {
-        cardRig.style.transform =
-          "rotateX(" + st.rx.toFixed(2) + "deg) rotateY(" + st.ry.toFixed(2) + "deg)";
-      } else {
-        const dx2 = st.ry * 0.62;
-        const rot2 = st.ry * 0.55 + st.rx * 0.5;
-        cardRig.style.transform =
-          "translate3d(" + dx2.toFixed(2) + "%, 0%, 0) rotate(" + rot2.toFixed(2) + "deg)";
+      const nextCard = card3d
+        ? "rotateX(" + st.rx.toFixed(2) + "deg) rotateY(" + st.ry.toFixed(2) + "deg)"
+        : "translate3d(" + (st.ry * 0.62).toFixed(2) + "%, 0%, 0) rotate(" +
+          (st.ry * 0.55 + st.rx * 0.5).toFixed(2) + "deg)";
+      if (wr.card !== nextCard) {
+        wr.card = nextCard;
+        cardRig.style.transform = nextCard;
       }
     }
     // 高光用 transform 平移（GPU 合成），不再每帧改 CSS 变量触发重绘
     if (glare && cardW) {
       const gx = (-st.ry * 2.6 / 100) * cardW;
       const gy = ((-10 - st.rx * 2.6) / 100) * cardW;
-      glare.style.transform =
-        "translate3d(" + gx.toFixed(1) + "px," + gy.toFixed(1) + "px,0)";
+      const nextGlare = "translate3d(" + gx.toFixed(1) + "px," + gy.toFixed(1) + "px,0)";
+      if (wr.glare !== nextGlare) {
+        wr.glare = nextGlare;
+        glare.style.transform = nextGlare;
+      }
     }
 
     // 黑胶匀速旋转，暂停/关闭黑胶旋转时缓缓停下
     const spinOn = !(info && info.vinylSpin === false);
     st.spd += ((playing && spinOn ? 40 : 0) - st.spd) * Math.min(1, dt * (playing ? 3 : 1.6));
+    if (st.spd < 0.02) st.spd = 0;
     st.ang = (st.ang + st.spd * dt) % 360;
-    if (vinylDisc) vinylDisc.style.rotate = st.ang.toFixed(1) + "deg";
+    if (vinylDisc) {
+      const nextVinyl = st.ang.toFixed(1) + "deg";
+      if (wr.vinyl !== nextVinyl) {
+        wr.vinyl = nextVinyl;
+        vinylDisc.style.rotate = nextVinyl;
+      }
+    }
 
     // 背景律动：直接按实时频谱低频能量闪动（不再用 BPM 拍点相位估时）
     // 提亮只做很短的平滑（~14ms 时间常数，60fps 约 2 帧到位），避免硬跳产生亮度断层；
@@ -608,16 +627,28 @@ export function createVisual(onToggle) {
     }
     const scoreRaw = Number(info && info.flashGain);
     const flashGain = Number.isFinite(scoreRaw) ? clamp(scoreRaw, 0, 3) : 1;
+    // 律动关闭时只在数值变化的那一次写样式，之后逐帧零写入
     if (beatFlash) {
       // 用 4 位小数输出，避免 toFixed(3) 让缓慢变暗出现一格一格的亮度台阶
-      beatFlash.style.opacity = beatOn
-        ? (flashGain * (0.003 + 0.17 * fx.wash)).toFixed(4)
-        : "0";
-      beatFlash.style.transform = "scale(" + (1.0 + 0.03 * fx.wash).toFixed(4) + ")";
+      const op = beatOn ? (flashGain * (0.003 + 0.17 * fx.wash)).toFixed(4) : "0";
+      if (wr.flashOp !== op) {
+        wr.flashOp = op;
+        beatFlash.style.opacity = op;
+      }
+      const tf = "scale(" + (1.0 + 0.03 * fx.wash).toFixed(4) + ")";
+      if (wr.flashTf !== tf) {
+        wr.flashTf = tf;
+        beatFlash.style.transform = tf;
+      }
     }
     if (cardAura) {
-      const sc = 1 + 0.075 * flashGain * fx.wash;
-      cardAura.style.transform = "translateZ(-42px) scale(" + sc.toFixed(4) + ")";
+      const nextAura = beatOn
+        ? "translateZ(-42px) scale(" + (1 + 0.075 * flashGain * fx.wash).toFixed(4) + ")"
+        : "";
+      if (wr.aura !== nextAura) {
+        wr.aura = nextAura;
+        cardAura.style.transform = nextAura;
+      }
     }
     updateTrackSwap(dt, info);
     drawSpectrum(now, dt, info);
@@ -633,5 +664,5 @@ export function createVisual(onToggle) {
     }
   }
 
-  return { setCover, setPlaying, setSpectrum, resetSpectrum, startTrackSwap, cancelTrackSwap: finishTrackSwap, update };
+  return { setPlaying, setSpectrum, resetSpectrum, startTrackSwap, cancelTrackSwap: finishTrackSwap, update };
 }

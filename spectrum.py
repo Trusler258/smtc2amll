@@ -570,3 +570,12 @@ def latest():
     if hub is None:
         return _silent_frame(0)
     return hub.latest()
+
+
+def current_seq():
+    """只读当前帧序号（不复制 bands/bars），供 SSE 循环判断是否有新帧。"""
+    hub = _hub
+    if hub is None:
+        return 0
+    with hub.lock:
+        return hub.seq

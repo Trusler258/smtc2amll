@@ -253,9 +253,8 @@ img {
   letter-spacing: 0.01em;
   white-space: nowrap;
   color: rgba(255, 255, 255, 0.92);
-  background: rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* 背景本身已是柔和渐变，不再用小控件毛玻璃（避免每帧对动态背景重新采样模糊） */
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .player-icon {
@@ -301,9 +300,7 @@ img {
 
 .meta-btn {
   color: #fff;
-  background: rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.16);
   cursor: pointer;
   transition: background 0.16s ease, transform 0.12s ease;
   -webkit-tap-highlight-color: transparent;
@@ -339,6 +336,8 @@ img {
 }
 
 .amll-lyric-player {
+  /* 覆盖 AMLL 默认的 plus-lighter：全屏歌词区域不再做混合模式读回，白字观感基本一致 */
+  mix-blend-mode: normal;
   --amll-lp-color: #ffffff;
   --amll-lp-font-size: calc(clamp(24px, 2.9vw, 46px) * var(--amll-font-scale, 1));
   --amll-lp-line-width-aspect: var(--amll-line-aspect, 0.88);
@@ -551,7 +550,7 @@ body.hide-subs [data-amll-role="romanization"] {
   border-radius: 3px;
   background: #fff;
   box-shadow: 0 0 12px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.8);
-  transition: width 0.1s linear, height 0.15s ease, margin-top 0.15s ease;
+  transition: width 0.12s linear, height 0.15s ease, margin-top 0.15s ease;
   pointer-events: none;
 }
 
@@ -1419,29 +1418,34 @@ input[type="range"]::-moz-range-thumb {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  /* 全屏主题色底色：即使封面模糊层还在流动，四角也始终有主色 / 次色 / 第三色过渡 */
+  /* 全屏主题色底色：从封面提取的主色 / 第二主色 / 第三主色铺满四角与中心（纯 CSS 渐变，无图片模糊层） */
   background:
-    radial-gradient(120% 115% at 0% 0%, hsl(var(--h1) 55% 25%) 0%, transparent 62%),
-    radial-gradient(115% 115% at 100% 100%, hsl(var(--h2) 55% 23%) 0%, transparent 64%),
-    radial-gradient(105% 105% at 100% 0%, hsl(var(--h3) 50% 21%) 0%, transparent 58%),
-    radial-gradient(115% 115% at 0% 100%, hsl(var(--h2) 48% 19%) 0%, transparent 62%),
-    #0b0b14;
+    radial-gradient(120% 110% at 0% 0%, hsl(var(--h1) 82% 33%) 0%, transparent 62%),
+    radial-gradient(115% 110% at 100% 4%, hsl(var(--h2) 76% 28%) 0%, transparent 60%),
+    radial-gradient(120% 110% at 96% 100%, hsl(var(--h3) 78% 27%) 0%, transparent 62%),
+    radial-gradient(115% 110% at 0% 100%, hsl(var(--h2) 74% 24%) 0%, transparent 64%),
+    radial-gradient(82% 74% at 50% 46%, hsl(var(--h1) 80% 28% / 0.92) 0%, transparent 76%),
+    #0c0b16;
   contain: strict;
 }
 
+/* 封面取色流动光团：纯径向渐变（无 140vmax 封面大图、无 filter blur），只做合成层 transform 漂移 */
 .amll-backdrop i {
   position: absolute;
-  /* 放大到 140vmax：流动时四角也一直被封面模糊色覆盖，不再只有屏幕中间有颜色 */
-  width: 140vmax;
-  height: 140vmax;
+  width: 96vmax;
+  height: 96vmax;
   left: 50%;
   top: 50%;
-  margin: -70vmax 0 0 -70vmax;
-  background: var(--cover, none) center / cover;
-  filter: blur(calc(var(--bg-blur, 90px) * 0.73)) saturate(1.85) brightness(0.72);
-  opacity: 0.6;
-  border-radius: 42% 58% 55% 45% / 49% 45% 55% 51%;
-  animation: bg-flow-a calc(17s * var(--bg-dur-scale, 1)) linear infinite;
+  margin: -48vmax 0 0 -48vmax;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 50%,
+    hsl(var(--h1) 92% 56% / 0.78) 0%,
+    hsl(var(--h1) 86% 46% / 0.36) 38%,
+    transparent 70%
+  );
+  opacity: var(--bg-glow-o, 0.84);
+  animation: bg-flow-a calc(19s * var(--bg-dur-scale, 1)) linear infinite;
   transform: translateZ(0);
   backface-visibility: hidden;
   will-change: transform;
@@ -1449,30 +1453,38 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .amll-backdrop i:nth-child(2) {
-  translate: 18vmax -12vmax;
+  translate: 22vmax -14vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.7) 0%,
+    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.3) 40%,
+    transparent 70%
+  );
   animation-name: bg-flow-b;
-  animation-duration: calc(21s * var(--bg-dur-scale, 1));
-  opacity: 0.54;
+  animation-duration: calc(23s * var(--bg-dur-scale, 1));
 }
 
 .amll-backdrop i:nth-child(3) {
-  translate: -20vmax 14vmax;
+  translate: -24vmax 16vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    hsl(var(--h3) 88% 54% / 0.66) 0%,
+    hsl(var(--h3) 82% 44% / 0.3) 40%,
+    transparent 70%
+  );
   animation-name: bg-flow-c;
-  animation-duration: calc(26s * var(--bg-dur-scale, 1));
-  opacity: 0.5;
+  animation-duration: calc(28s * var(--bg-dur-scale, 1));
 }
 
-/* 主色/次色的缓慢流动光团：纯 transform 动画，模糊只光栅化一次 */
+/* 极光光团：本身已是柔和径向渐变，不再叠加 96px 高斯模糊与全屏 screen 混合，只保留纯 transform 漂移 */
 .bg-aurora {
   position: absolute;
-  width: 100vmax;
-  height: 100vmax;
+  width: 96vmax;
+  height: 96vmax;
   border-radius: 50%;
-  filter: blur(96px);
-  mix-blend-mode: screen;
-  opacity: 0.42;
+  opacity: 0.56;
   pointer-events: none;
-  will-change: transform, opacity;
+  will-change: transform;
 }
 
 .bg-aurora-a {
@@ -1480,8 +1492,8 @@ input[type="range"]::-moz-range-thumb {
   top: -26vmax;
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.5) 0%,
-    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.12) 46%,
+    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.58) 0%,
+    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.16) 44%,
     transparent 70%
   );
   animation: aurora-flow-a calc(19s * var(--bg-dur-scale, 1)) linear infinite;
@@ -1492,8 +1504,8 @@ input[type="range"]::-moz-range-thumb {
   bottom: -30vmax;
   background: radial-gradient(
     circle at 50% 50%,
-    hsla(var(--h2), 72%, 58%, 0.42) 0%,
-    hsla(var(--h2), 72%, 58%, 0.1) 48%,
+    hsla(var(--h2), 78%, 58%, 0.52) 0%,
+    hsla(var(--h2), 76%, 54%, 0.14) 46%,
     transparent 72%
   );
   animation: aurora-flow-b calc(24s * var(--bg-dur-scale, 1)) linear infinite;
@@ -1548,35 +1560,35 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @keyframes aurora-flow-a {
-  0%, 100% { transform: translate3d(5.14vmax, 10.69vmax, 0) scale(1.100) rotate(13.6deg); }
-  8.33% { transform: translate3d(11.50vmax, 10.06vmax, 0) scale(1.135) rotate(21.6deg); }
-  16.67% { transform: translate3d(14.77vmax, -0.63vmax, 0) scale(1.034) rotate(23.9deg); }
-  25.00% { transform: translate3d(14.09vmax, -10.69vmax, 0) scale(0.900) rotate(19.8deg); }
-  33.33% { transform: translate3d(9.63vmax, -10.06vmax, 0) scale(0.865) rotate(10.4deg); }
-  41.67% { transform: translate3d(2.59vmax, 0.63vmax, 0) scale(0.966) rotate(-1.8deg); }
-  50.00% { transform: translate3d(-5.14vmax, 10.69vmax, 0) scale(1.100) rotate(-13.6deg); }
-  58.33% { transform: translate3d(-11.50vmax, 10.06vmax, 0) scale(1.135) rotate(-21.6deg); }
-  66.67% { transform: translate3d(-14.77vmax, -0.63vmax, 0) scale(1.034) rotate(-23.9deg); }
-  75.00% { transform: translate3d(-14.09vmax, -10.69vmax, 0) scale(0.900) rotate(-19.8deg); }
-  83.33% { transform: translate3d(-9.63vmax, -10.06vmax, 0) scale(0.865) rotate(-10.4deg); }
-  91.67% { transform: translate3d(-2.59vmax, 0.63vmax, 0) scale(0.966) rotate(1.8deg); }
-  100% { transform: translate3d(5.14vmax, 10.69vmax, 0) scale(1.100) rotate(13.6deg); }
+  0%, 100% { transform: translate3d(5.14vmax, 10.69vmax, 0) scale(1.100); }
+  8.33% { transform: translate3d(11.50vmax, 10.06vmax, 0) scale(1.135); }
+  16.67% { transform: translate3d(14.77vmax, -0.63vmax, 0) scale(1.034); }
+  25.00% { transform: translate3d(14.09vmax, -10.69vmax, 0) scale(0.900); }
+  33.33% { transform: translate3d(9.63vmax, -10.06vmax, 0) scale(0.865); }
+  41.67% { transform: translate3d(2.59vmax, 0.63vmax, 0) scale(0.966); }
+  50.00% { transform: translate3d(-5.14vmax, 10.69vmax, 0) scale(1.100); }
+  58.33% { transform: translate3d(-11.50vmax, 10.06vmax, 0) scale(1.135); }
+  66.67% { transform: translate3d(-14.77vmax, -0.63vmax, 0) scale(1.034); }
+  75.00% { transform: translate3d(-14.09vmax, -10.69vmax, 0) scale(0.900); }
+  83.33% { transform: translate3d(-9.63vmax, -10.06vmax, 0) scale(0.865); }
+  91.67% { transform: translate3d(-2.59vmax, 0.63vmax, 0) scale(0.966); }
+  100% { transform: translate3d(5.14vmax, 10.69vmax, 0) scale(1.100); }
 }
 
 @keyframes aurora-flow-b {
-  0%, 100% { transform: translate3d(4.80vmax, 11.59vmax, 0) scale(1.018) rotate(0.9deg); }
-  8.33% { transform: translate3d(10.73vmax, 10.90vmax, 0) scale(0.898) rotate(-10.2deg); }
-  16.67% { transform: translate3d(13.79vmax, -0.69vmax, 0) scale(0.879) rotate(-18.6deg); }
-  25.00% { transform: translate3d(13.15vmax, -11.59vmax, 0) scale(0.982) rotate(-22.0deg); }
-  33.33% { transform: translate3d(8.99vmax, -10.90vmax, 0) scale(1.102) rotate(-19.5deg); }
-  41.67% { transform: translate3d(2.42vmax, 0.69vmax, 0) scale(1.121) rotate(-11.8deg); }
-  50.00% { transform: translate3d(-4.80vmax, 11.59vmax, 0) scale(1.018) rotate(-0.9deg); }
-  58.33% { transform: translate3d(-10.73vmax, 10.90vmax, 0) scale(0.898) rotate(10.2deg); }
-  66.67% { transform: translate3d(-13.79vmax, -0.69vmax, 0) scale(0.879) rotate(18.6deg); }
-  75.00% { transform: translate3d(-13.15vmax, -11.59vmax, 0) scale(0.982) rotate(22.0deg); }
-  83.33% { transform: translate3d(-8.99vmax, -10.90vmax, 0) scale(1.102) rotate(19.5deg); }
-  91.67% { transform: translate3d(-2.42vmax, 0.69vmax, 0) scale(1.121) rotate(11.8deg); }
-  100% { transform: translate3d(4.80vmax, 11.59vmax, 0) scale(1.018) rotate(0.9deg); }
+  0%, 100% { transform: translate3d(4.80vmax, 11.59vmax, 0) scale(1.018); }
+  8.33% { transform: translate3d(10.73vmax, 10.90vmax, 0) scale(0.898); }
+  16.67% { transform: translate3d(13.79vmax, -0.69vmax, 0) scale(0.879); }
+  25.00% { transform: translate3d(13.15vmax, -11.59vmax, 0) scale(0.982); }
+  33.33% { transform: translate3d(8.99vmax, -10.90vmax, 0) scale(1.102); }
+  41.67% { transform: translate3d(2.42vmax, 0.69vmax, 0) scale(1.121); }
+  50.00% { transform: translate3d(-4.80vmax, 11.59vmax, 0) scale(1.018); }
+  58.33% { transform: translate3d(-10.73vmax, 10.90vmax, 0) scale(0.898); }
+  66.67% { transform: translate3d(-13.79vmax, -0.69vmax, 0) scale(0.879); }
+  75.00% { transform: translate3d(-13.15vmax, -11.59vmax, 0) scale(0.982); }
+  83.33% { transform: translate3d(-8.99vmax, -10.90vmax, 0) scale(1.102); }
+  91.67% { transform: translate3d(-2.42vmax, 0.69vmax, 0) scale(1.121); }
+  100% { transform: translate3d(4.80vmax, 11.59vmax, 0) scale(1.018); }
 }
 
 .amll-backdrop::after {
@@ -1604,6 +1616,14 @@ input[type="range"]::-moz-range-thumb {
   background-repeat: repeat, no-repeat, no-repeat, no-repeat;
   mix-blend-mode: screen;
   transform: scale(1);
+}
+
+/* 背景律动关闭时（默认关闭）彻底移除全屏闪动层：不占合成层、不解析噪点纹理、不参与逐帧混合 */
+body.fx-no-beat .beat-flash {
+  display: none !important;
+}
+
+body:not(.fx-no-beat) .beat-flash {
   will-change: opacity, transform;
 }
 
@@ -1686,10 +1706,6 @@ body.low-perf .icon-btn,
 body.low-perf .pick-item {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-}
-
-body.low-perf .amll-lyric-player {
-  mix-blend-mode: normal !important;
 }
 
 /* 低性能下弹簧已关（AMLL 回退到 CSS transition），保留平滑 transform 过渡但去掉 filter 过渡 */
@@ -2000,9 +2016,7 @@ body.no-lyrics .info-sub {
   width: 40px;
   height: 40px;
   color: rgba(255, 255, 255, 0.92);
-  background: rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .info .icon-btn:not(.play-btn):hover {
@@ -2033,13 +2047,13 @@ body.no-lyrics .info-sub {
   position: absolute;
   inset: -18%;
   border-radius: 50%;
+  /* 径向渐变本身已足够柔和，不再叠 44px 模糊滤镜 */
   background: radial-gradient(
     circle at 50% 50%,
     rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.4) 0%,
-    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.12) 46%,
+    rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.15) 38%,
     transparent 72%
   );
-  filter: blur(44px);
   transform: translateZ(-46px);
   opacity: 0.8;
   transition: opacity 0.8s ease;
@@ -2205,9 +2219,7 @@ body.no-lyrics .info-sub {
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: rgba(15, 15, 22, 0.4);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(15, 15, 22, 0.54);
   border: 1px solid rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
@@ -2628,10 +2640,8 @@ body.fx-no-vinylslide .vinyl-wrapper {
   padding: 9px 15px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(20, 20, 26, 0.8);
+  background: rgba(20, 20, 26, 0.86);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: rgba(255, 255, 255, 0.88);
   font-size: 12px;
   font-weight: 600;

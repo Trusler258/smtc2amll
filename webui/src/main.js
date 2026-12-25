@@ -510,7 +510,8 @@ function syncSettingsUI() {
   ui.valAlignPos.textContent = `${Math.round(s.alignPos * 100)}%`;
   ui.valFontSize.textContent = `${Math.round(s.fontSize * 100)}%`;
   ui.valLineWidth.textContent = `${Math.round(s.lineWidth * 100)}%`;
-  ui.valBgBlur.textContent = `${Math.round(s.bgBlur)}px`;
+  const bgSoftPct = Math.round(Math.max(0, Math.min(1, (Number(s.bgBlur) - 20) / 140)) * 100);
+  ui.valBgBlur.textContent = `${bgSoftPct}%`;
   ui.valFlashGain.textContent = `${Math.round(fg * 100)}%`;
   ui.valLyricLead.textContent = `${Math.round(lead)}ms`;
   ui.valBgSpeed.textContent = `${Math.round(bgSpeed * 100)}%`;
@@ -636,6 +637,9 @@ function applyAmllSettings() {
   root.style.setProperty("--amll-font-scale", String(s.fontSize));
   root.style.setProperty("--amll-line-aspect", String(s.lineWidth));
   root.style.setProperty("--bg-blur", `${s.bgBlur}px`);
+  // 「背景模糊」滑块现在控制封面取色光团的柔和程度：数值越大，光团越淡越朦胧（无需 GPU 模糊滤镜）
+  const bgSoft = Math.max(0, Math.min(1, (Number(s.bgBlur) - 20) / 140));
+  root.style.setProperty("--bg-glow-o", (1.0 - bgSoft * 0.36).toFixed(3));
   const lyricFont = cleanFontName(s.lyricFont);
   if (lyricFont) {
     root.style.setProperty(
@@ -651,6 +655,7 @@ function applyAmllSettings() {
   document.body.classList.toggle("immersive-mode", !!s.immersive);
   document.body.classList.toggle("low-perf", lp);
   document.body.classList.toggle("compat-mode", compat);
+  document.body.classList.toggle("fx-no-beat", !s.beatPulse || lp);
   document.body.classList.toggle("fx-no-bgflow", !fxOn("bgFlow"));
   document.body.classList.toggle("fx-no-aurora", !fxOn("bgAurora"));
   document.body.classList.toggle("fx-no-sway", compat || s.cardSway === false);
@@ -926,6 +931,7 @@ function openSettings() {
   if (!ui.pickModal.classList.contains("hidden")) closePicker();
   ui.amllModal.classList.remove("hidden");
   syncSettingsUI();
+  updatePerfGuardUi(performance.now(), true);
   loadBackendConfig();
 }
 
@@ -996,6 +1002,9 @@ let lastFrame = performance.now();
 let lastTickAt = 0;
 let lastCurText = "";
 let lastDurText = "";
+let lastCurSec = -1;
+let lastDurMs = -1;
+let lastBarAt = 0;
 let lastPct = -1;
 let needsPlayerSync = true;
 let settleUntil = 0;
@@ -1223,27 +1232,39 @@ function rgbToHsl(r, g, b) {
   return [h, s * 100, l * 100];
 }
 
+// 从封面取色：加权平均色作主色 h1 / 强调色，再按 30° 色相桶挑出封面里真正存在的
+// 第二、第三主色（h2 / h3），让纯色彩渐变背景也能保留封面的多色层次与氛围。
 function extractPalette(img) {
   try {
     const c = document.createElement("canvas");
-    c.width = 16;
-    c.height = 16;
+    c.width = 24;
+    c.height = 24;
     const ctx = c.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, 16, 16);
-    const d = ctx.getImageData(0, 0, 16, 16).data;
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const d = ctx.getImageData(0, 0, 24, 24).data;
     let r = 0;
     let g = 0;
     let b = 0;
     let w = 0;
+    const bins = new Array(12).fill(0);
     for (let i = 0; i < d.length; i += 4) {
-      const mx = Math.max(d[i], d[i + 1], d[i + 2]);
-      const mn = Math.min(d[i], d[i + 1], d[i + 2]);
+      const pr = d[i];
+      const pg = d[i + 1];
+      const pb = d[i + 2];
+      const mx = Math.max(pr, pg, pb);
+      const mn = Math.min(pr, pg, pb);
       const s = mx - mn + 12;
       const k = s * s * (mx > 40 ? 1 : 0.1);
-      r += d[i] * k;
-      g += d[i + 1] * k;
-      b += d[i + 2] * k;
+      r += pr * k;
+      g += pg * k;
+      b += pb * k;
       w += k;
+      if (mx - mn > 18 && mx > 48) {
+        const [ph] = rgbToHsl(pr, pg, pb);
+        if (Number.isFinite(ph)) {
+          bins[Math.floor((((ph % 360) + 360) % 360) / 30) % 12] += k;
+        }
+      }
     }
     if (!w) return;
     const v = [r / w, g / w, b / w];
@@ -1251,15 +1272,46 @@ function extractPalette(img) {
     const ar = Math.min(255, v[0] * f);
     const ag = Math.min(255, v[1] * f);
     const ab = Math.min(255, v[2] * f);
-    const [h] = rgbToHsl(v[0], v[1], v[2]);
+    const [h, sat] = rgbToHsl(v[0], v[1], v[2]);
     if (Number.isFinite(h)) {
       const h1 = ((h % 360) + 360) % 360;
-      setPalette({
-        h1,
-        h2: (h1 + 44) % 360,
-        h3: (h1 + 340) % 360,
-        r: ar, g: ag, b: ab,
-      }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
+      let h2 = (h1 + 44) % 360;
+      let h3 = (h1 + 340) % 360;
+      const maxBin = Math.max(...bins);
+      if (maxBin > 0 && sat >= 8) {
+        const centers = bins.map((_, i) => i * 30 + 15);
+        const dist = (a, b2) => {
+          const dd = Math.abs(a - b2) % 360;
+          return dd > 180 ? 360 - dd : dd;
+        };
+        let best2 = -1;
+        let score2 = 0;
+        for (let i = 0; i < 12; i++) {
+          if (bins[i] < maxBin * 0.06) continue;
+          const dd = dist(centers[i], h1);
+          if (dd < 32) continue;
+          const sc = bins[i] * Math.pow(dd / 180, 1.15);
+          if (sc > score2) {
+            score2 = sc;
+            best2 = centers[i];
+          }
+        }
+        if (best2 >= 0) h2 = best2 % 360;
+        let best3 = -1;
+        let score3 = 0;
+        for (let i = 0; i < 12; i++) {
+          if (bins[i] < maxBin * 0.06) continue;
+          const dd = Math.min(dist(centers[i], h1), dist(centers[i], h2));
+          if (dd < 28) continue;
+          const sc = bins[i] * Math.pow(dd / 180, 1.1);
+          if (sc > score3) {
+            score3 = sc;
+            best3 = centers[i];
+          }
+        }
+        if (best3 >= 0) h3 = best3 % 360;
+      }
+      setPalette({ h1, h2, h3, r: ar, g: ag, b: ab }, isLowPerf() || amllSettings.paletteAnim === false ? 0 : 1100);
     }
   } catch {
     applyPalette(lastTitle, lastArtist);
@@ -1317,7 +1369,6 @@ function setCover(data) {
   const applyImages = (url) => {
     ui.albumCoverImg.src = url;
     ui.vinylLabelImg.src = url;
-    visual.setCover(url);
   };
   if (has) {
     const url = `/api/cover?v=${data.cover_ver}`;
@@ -2348,7 +2399,11 @@ function resetGuardWindow(now) {
 }
 
 function updatePerfGuardUi(now, force = false) {
-  if (!force && now - guardLastUiAt < 1000) return;
+  if (!force) {
+    // 设置面板没打开时不写隐藏 DOM，避免每秒触发无谓样式 / 布局计算
+    if (ui.amllModal.classList.contains("hidden")) return;
+    if (now - guardLastUiAt < 1000) return;
+  }
   guardLastUiAt = now;
   if (ui.fpsValue) ui.fpsValue.textContent = t("当前帧率：{fps} FPS", { fps: guardLastFps || "--" });
   if (ui.perfHint) {
@@ -2371,15 +2426,15 @@ function forceCompatFromGuard(message) {
   updatePerfGuardUi(now, true);
 }
 
-function guardFrame(now) {
-  requestAnimationFrame(guardFrame);
+// 与 tick 共用同一个 rAF 时间戳（不再额外开第二个 rAF 循环）
+function guardStep(now) {
   if (document.hidden || !guardWindowFocused || amllSettings.perfGuard === false) {
     guardActive = false;
     return;
   }
   if (!guardActive) {
     resetGuardWindow(now);
-    updatePerfGuardUi(now, true);
+    updatePerfGuardUi(now);
     return;
   }
   const rawGap = now - guardPrevRafAt;
@@ -2446,6 +2501,8 @@ function guardFrame(now) {
 
 function tick(now) {
   requestAnimationFrame(tick);
+  // 性能监测需要每个原始 rAF 帧都计数，放在节流判断之前
+  guardStep(now);
   const playing = clock.playing;
   const lowPerf = isLowPerf();
   const compat = isCompat();
@@ -2482,18 +2539,29 @@ function tick(now) {
     player.update(dt);
   }
 
-  const curText = fmtTime(pos);
-  if (curText !== lastCurText) {
-    lastCurText = curText;
-    ui.curTime.textContent = curText;
+  // 时间文本只在整秒 / 总时长变化时更新，不再每帧格式化字符串
+  const posSec = Math.floor(pos / 1000);
+  if (posSec !== lastCurSec) {
+    lastCurSec = posSec;
+    const curText = fmtTime(posSec * 1000);
+    if (curText !== lastCurText) {
+      lastCurText = curText;
+      ui.curTime.textContent = curText;
+    }
   }
-  const durText = fmtTime(clock.dur);
-  if (durText !== lastDurText) {
-    lastDurText = durText;
-    ui.durTime.textContent = durText;
+  if (clock.dur !== lastDurMs) {
+    lastDurMs = clock.dur;
+    const durText = fmtTime(clock.dur);
+    if (durText !== lastDurText) {
+      lastDurText = durText;
+      ui.durTime.textContent = durText;
+    }
   }
+  // 进度条宽度约 12.5Hz 更新（配合 CSS width 0.12s linear 过渡仍然平滑），
+  // 把每帧触发的宽度布局/绘制降到 1/6；暂停或跳转时立即更新
   const pct = clock.dur > 0 ? Math.max(0, Math.min(100, (pos / clock.dur) * 100)) : 0;
-  if (Math.abs(pct - lastPct) > 0.02) {
+  if (Math.abs(pct - lastPct) > 0.02 && (!playing || now - lastBarAt >= 80)) {
+    lastBarAt = now;
     lastPct = pct;
     ui.fill.style.width = `${pct.toFixed(2)}%`;
   }
@@ -2518,4 +2586,3 @@ if (amllSettings.immersive) {
   setTimeout(() => toast(t("沉浸模式已开启 · {hint}", { hint: immersiveExitHint() }), 2800), 500);
 }
 requestAnimationFrame(tick);
-requestAnimationFrame(guardFrame);
