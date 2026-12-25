@@ -1452,6 +1452,9 @@ input[type="range"]::-moz-range-thumb {
   background-repeat: no-repeat;
   border-radius: 42% 58% 55% 45% / 49% 45% 55% 51%;
   opacity: 0.6;
+  /* 元素级高斯模糊：把 border-radius 的不规则边缘一起虚化（等同旧版对整层做 blur），
+     视觉模糊量 = bgBlur*0.73px；400px 小纹理上开销很小，且 transform 动画不会重做模糊 */
+  filter: blur(var(--cover-layer-blur, 9.8px));
   animation: bg-flow-a calc(17s * var(--bg-dur-scale, 1)) linear infinite;
   transform: translateZ(0) scale(var(--bg-blob-scale, 6.72));
   backface-visibility: hidden;

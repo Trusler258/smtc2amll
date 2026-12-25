@@ -160,6 +160,9 @@ def _is_junk(t, n_title="", n_artist=""):
         return True
     if t.startswith(("『", "「")) or "星曜计划" in t:
         return True
+    # 纯符号占位行：QQ 对没有歌词的曲目会返回几行 "/"，以及 "..."、"♪"、"——" 等噪声行
+    if not re.sub(r"[\s\-_—–－·•:：,.，。、!！?？()（）\[\]【】『』「」\"'“”‘’/\\|~～…♪♫★☆◆◇&+*=<>]", "", t):
+        return True
     return False
 
 
@@ -2077,6 +2080,12 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
                 on_done(True)
             return
 
+    def _too_sparse(new_doc, cur_doc):
+        """新歌词是否明显不完整（占位 QRC / 试听片段 / 纯音乐提示）：行数远少于当前已有歌词。"""
+        n_new = len(new_doc.get("lines") or [])
+        n_cur = len(cur_doc.get("lines") or [])
+        return n_cur >= 8 and n_new <= max(2, int(n_cur * 0.35))
+
     best, best_tier = None, 0
     best_trans = False
     cached = None if ignore_cache else cache_load(artist, title)
@@ -2137,6 +2146,12 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
         if best is None:
             best, best_tier, best_trans = doc, t, has_tr
             emit = True
+        elif t > best_tier and _too_sparse(doc, best):
+            # 更高级但明显更短（QQ 占位 QRC / 试听片段等）：不换时间轴，只把译文补到现有歌词
+            if has_tr and merge_trans(best["lines"], doc["lines"]) > 0:
+                best_trans = _has_trans(best["lines"])
+                emit = True
+                upgraded = True
         elif t > best_tier:
             merge_trans(doc["lines"], best["lines"])   # 升级时继承旧结果里的译文
             best, best_tier = doc, t
@@ -2144,7 +2159,7 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
             emit = True
             upgraded = True
         elif t == best_tier:
-            if has_tr and not best_trans:
+            if has_tr and not best_trans and not _too_sparse(doc, best):
                 # 同级且都有逐字时翻译优先：用带译文的版本作为主歌词
                 merge_trans(doc["lines"], best["lines"])
                 best, best_tier = doc, t

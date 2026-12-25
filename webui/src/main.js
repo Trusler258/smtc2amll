@@ -603,8 +603,13 @@ function refreshLanguageUI() {
 // 预模糊源图只有 160×160，放大后观感一致，但合成层纹理显存从上百 MB 降到约 1MB。
 function updateBackdropScale() {
   const vmax = Math.max(window.innerWidth || 1920, window.innerHeight || 1080) / 100;
-  root.style.setProperty("--bg-blob-scale", ((140 * vmax) / 400).toFixed(4));
+  const blobScale = (140 * vmax) / 400;
+  root.style.setProperty("--bg-blob-scale", blobScale.toFixed(4));
   root.style.setProperty("--bg-aurora-scale", ((96 * vmax) / 400).toFixed(4));
+  // 元素级高斯模糊（和旧版一样连 border-radius 边缘一起虚化）：视觉模糊量 bgBlur*0.73，
+  // 作用在 400px 小纹理上需要除以缩放倍数，换算成元素本地 px
+  const blurPx = Math.max(20, Math.min(160, Number(amllSettings.bgBlur) || 90)) * 0.73;
+  root.style.setProperty("--cover-layer-blur", `${(blurPx / blobScale).toFixed(2)}px`);
 }
 
 function applyAmllSettings() {
@@ -644,7 +649,8 @@ function applyAmllSettings() {
   root.style.setProperty("--amll-font-scale", String(s.fontSize));
   root.style.setProperty("--amll-line-aspect", String(s.lineWidth));
   root.style.setProperty("--bg-blur", `${s.bgBlur}px`);
-  // 「背景模糊」沿用旧语义（px）：重算预模糊小图的高斯半径，保持与旧版一致的虚化程度
+  // 「背景模糊」沿用旧语义（px）：更新元素级模糊半径（并重烘焙颜色，保持与旧版一致的虚化程度）
+  updateBackdropScale();
   scheduleCoverBlurRebuild();
   const lyricFont = cleanFontName(s.lyricFont);
   if (lyricFont) {
@@ -1246,10 +1252,10 @@ function clearCoverBlur() {
 let lastCoverImg = null;
 let coverBlurTimer = 0;
 
-// 与旧版 CSS filter 等价：filter: blur(bgBlur*0.73px) saturate(1.85) brightness(0.72)
-// 旧版直接对 140vmax 的封面大图做 GPU 模糊；这里换封面 / 改「背景模糊」时在 canvas 里
-// 以 160×160 小图一次性烘焙同样的滤镜（canvas ctx.filter 与 CSS filter 同一套算法与顺序），
-// 页面里只把这张几 KB~十几 KB 的小图双线性放大，颜色与旧版一致但零 GPU blur。
+// 颜色与旧版 CSS filter 保持一致：saturate(1.85) brightness(0.72) 在 canvas 里烘焙成
+// 160×160 小图（几 KB）；高斯模糊由元素级 CSS filter: blur(var(--cover-layer-blur))
+// 在 400px 小纹理上完成（成本很低），这样 border-radius 的不规则边缘也像旧版一样被
+// 一起虚化，不会像把模糊烘进图里那样露出锐利的斜向色块边界。
 function buildCoverBlurDataUrl(img, bgBlur) {
   try {
     const OUT = 160;
@@ -1270,29 +1276,12 @@ function buildCoverBlurDataUrl(img, bgBlur) {
     out.width = OUT;
     out.height = OUT;
     const octx = out.getContext("2d");
-    // 旧版 blur 的 px 是作用在 140vmax 图层上的 CSS px；换算到 160px 画布上的高斯 sigma
-    const layerPx = Math.max(320, Math.max(window.innerWidth || 1920, window.innerHeight || 1080) * 1.4);
-    const cssBlurPx = (Number(bgBlur) || 90) * 0.73;
-    const sigma = Math.max(0.4, Math.min(30, cssBlurPx * OUT / layerPx));
     if (typeof octx.filter === "string") {
-      octx.filter = `blur(${sigma.toFixed(2)}px) saturate(1.85) brightness(0.72)`;
-      // 边缘 clamp（pad 区域拉伸边缘像素）后再按 1:1 绘制，避免高斯模糊在画布边缘采样到透明区域发黑；
-      // 注意不能把整张图放大画到 overscan 区域，那样会改变封面构图比例
-      const pad = Math.min(24, Math.max(2, Math.ceil(sigma * 3)));
-      const padded = document.createElement("canvas");
-      padded.width = OUT + pad * 2;
-      padded.height = OUT + pad * 2;
-      const pctx = padded.getContext("2d");
-      pctx.drawImage(base, pad, pad);
-      pctx.drawImage(base, 0, 0, 1, OUT, 0, pad, pad, OUT);
-      pctx.drawImage(base, OUT - 1, 0, 1, OUT, pad + OUT, pad, pad, OUT);
-      pctx.drawImage(base, 0, 0, OUT, 1, pad, 0, OUT, pad);
-      pctx.drawImage(base, 0, OUT - 1, OUT, 1, pad, pad + OUT, OUT, pad);
-      pctx.drawImage(base, 0, 0, 1, 1, 0, 0, pad, pad);
-      pctx.drawImage(base, OUT - 1, 0, 1, 1, pad + OUT, 0, pad, pad);
-      pctx.drawImage(base, 0, OUT - 1, 1, 1, 0, pad + OUT, pad, pad);
-      pctx.drawImage(base, OUT - 1, OUT - 1, 1, 1, pad + OUT, pad + OUT, pad, pad);
-      octx.drawImage(padded, -pad, -pad);
+      // 只烘焙旧版 CSS filter 的颜色部分（saturate / brightness）；
+      // 高斯模糊改由元素级 CSS filter: blur(var(--cover-layer-blur)) 完成（400px 小纹理，成本很低），
+      // 这样 border-radius 的不规则边缘也像旧版一样被一起虚化，不会露出锐利的斜向色块边界
+      octx.filter = "saturate(1.85) brightness(0.72)";
+      octx.drawImage(base, 0, 0);
     } else {
       // 极旧浏览器无 canvas filter：降采样 + 手动 saturate/brightness 近似
       const sm = document.createElement("canvas");
