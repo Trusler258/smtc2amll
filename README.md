@@ -48,6 +48,7 @@
 |---|---|
 | **AMLL 逐字歌词** | 当前行高亮、逐字渐变、对唱左右分布、括号内背景和声拆行、翻译 / 音译显示、歌词右对齐 / 排版自定义 |
 | **SMTC 高精度同步** | 事件驱动切歌 / 暂停 / 倍速 / seek；本地 QPC 高精度时钟插值外推；歌词偏移按「来源基础量 + 版本微调」分层管理 |
+| **WebSocket 实时推送** | 单条 `ws://…/api/ws` 复用状态（`full` / `sync`）与音频频谱帧；后端在状态 / 声音变化时主动推送，**不再定时轮询**；低性能模式可经指令让服务器暂停给本连接推频谱；旧 SSE 接口保留作兼容，连不上 WS 时前端自动回退 |
 | **多源歌词竞速** | QQ 音乐、网易云、酷狗、酷我、咪咕、LRCLIB、AMLL TTML Database；支持手动选词、导入本地歌词文件、缓存翻译补全 |
 | **唱片卡片与换碟** | 3D 封面卡片 + 黑胶滑出旋转；切歌换碟动画（抽出旧碟 → 新碟飞入插回，上一首反向）；后台切歌不补播 |
 | **全屏取色背景** | 从封面聚类提取主色 / 第二主色 / 第三主色与强调色，全屏主题色渐变 + 3 组缓慢流动的纯 CSS 渐变光团 + 双色极光，覆盖四角不压黑；**不再使用封面大图模糊层 / 全屏混合 / 毛玻璃**，默认 GPU 开销大幅降低，切歌色调 1.1s 平滑过渡 |
@@ -223,7 +224,7 @@ python main.py
 
 把 `config.json` 中的 `"webui_enabled"` 设为 `false`（或在 WebUI「来源与终端 → 启用 WebUI 页面」关闭，带二次确认）：
 
-- HTTP 服务仍在原端口启动，但**只响应 `/api/*` 接口**（状态、SSE 歌词事件、频谱、封面、控制、选词、导入、配置等全部可用），**不再托管任何网页与静态资源**——访问 `http://<IP>:17890/` 返回 `404` 和 JSON 提示。
+- HTTP 服务仍在原端口启动，但**只响应 `/api/*` 接口**（状态、WebSocket 实时推送 `/api/ws`、SSE 兼容接口、频谱、封面、控制、选词、导入、配置等全部可用），**不再托管任何网页与静态资源**——访问 `http://<IP>:17890/` 返回 `404` 和 JSON 提示。
 - `/api` 响应附带 `Access-Control-Allow-Origin: *` 并支持 `OPTIONS` 预检，方便第三方程序或自建前端跨域接入。
 - 控制台强制只显示**歌词界面**（即使 `console_mode` 写的是 `log`），底栏显示 `WebUI关闭·仅API` 标记；把 `webui_enabled` 改回 `true` 后自动恢复原来的 `console_mode`。
 - **在线实时生效，无需重启**：关闭后当前已打开的网页在本轮会话内仍可通过 API 工作，也可以直接改回。
@@ -241,7 +242,7 @@ python main.py
 
 - **低性能模式（低开销但好看）**
   - 背景：隐藏流动光团、极光与背景闪动、不绘制频谱，直接用主题色 `--h1/h2/h3` 的全屏四角静态渐变（四角有颜色、零动画与滤镜开销）。
-  - 频谱：直接**断开频谱 SSE 连接**，不再收包或解析 JSON；恢复时自动重连。
+  - 频谱：向 WebSocket 发送 `{"type":"spectrum","enabled":false}` 让服务器**暂停给本连接推频谱帧**（零收包、零 JSON 解析；降级 SSE 模式下则断开频谱连接），退出低性能模式自动恢复。
   - 卡片：改为 **2D 平面卡片**（无 3D 厚度层、无反光、无毛玻璃 `backdrop-filter`），保留温和 2D 摇摆、黑胶滑出过渡与黑胶慢转；卡片光晕改为静态柔和阴影。
   - 歌词：AMLL 弹簧切换为 **CSS 过渡滚动**（交给合成器跑，省逐帧 JS 弹簧计算），关闭逐行模糊滤镜，保留逐字高亮与轻微缩放强调；刷新约 30fps（暂停 8fps）。
 - **兼容模式（极低开销）**
@@ -352,8 +353,8 @@ python main.py
 | `weblyrics.py` | 歌词转 AMLL 行数据（对唱、背景和声、子行拆分） |
 | `render.py` | 终端 ANSI 渲染（歌词界面 / 日志模式） |
 | `logbus.py` | 进程内日志环形缓冲（供终端日志模式使用） |
-| `spectrum.py` | WASAPI loopback 实时频谱、低频能量与 SSE 数据帧 |
-| `webserver.py` | 标准库 HTTP 服务：静态托管、REST 接口、SSE 推送 |
+| `spectrum.py` | WASAPI loopback 实时频谱、低频能量与音频帧发布回调 |
+| `webserver.py` | 标准库 HTTP + WebSocket（RFC 6455 自实现，无额外依赖）：静态托管、REST、`/api/ws` 事件推送、SSE 兼容接口 |
 | `config.py` | `config.json` 读写、来源偏移字段与 `console_mode` 更新 |
 | `webui/` | Vite + AMLL 前端源码；`webui/dist/` 为已提交的构建产物 |
 | `docs/screenshots/` | README 截图 |
@@ -369,13 +370,14 @@ npm install
 npm run build
 ```
 
-主要 HTTP / SSE 接口：
+主要 HTTP / WebSocket / SSE 接口：
 
 | 接口 | 说明 |
 |---|---|
+| `GET /api/ws` | **WebSocket 实时通道**（WebUI 默认使用）：连接后主动推送 `full` / `sync` / `spectrum` 三类 JSON（结构同 `/api/state`），状态与音频变化即时触发、无定时轮询；客户端可发 `{"type":"spectrum","enabled":false/true}` 暂停 / 恢复本连接的频谱推送 |
 | `GET /api/state` | 当前完整状态 JSON |
-| `GET /api/events` | 状态 SSE 流 |
-| `GET /api/spectrum` | 实时频谱 SSE 流 |
+| `GET /api/events` | 状态 SSE 流（兼容保留；WS 连接失败时 WebUI 自动回退） |
+| `GET /api/spectrum` | 实时频谱 SSE 流（兼容保留） |
 | `GET /api/cover?v=<cover_ver>` | 当前封面图片 |
 | `GET /api/candidates` | 当前曲目候选歌词列表 |
 | `POST /api/control` | `prev` / `next` / `toggle` / `seek` |
@@ -401,7 +403,8 @@ npm run build
 - **背景改为封面取色**：不再铺 3 层 140vmax 的封面大图 + 高斯模糊，改为从封面聚类提取主 / 次 / 三主色 + 强调色，用纯 CSS 径向渐变光团铺满全屏（零大图纹理、零 `filter: blur`）；极光光团去掉多余的 96px 模糊与全屏 `screen` 混合，圆形渐变里不可见的旋转关键帧也删掉。
 - **去掉全屏混合与毛玻璃**：AMLL 歌词层 `plus-lighter` 覆盖为普通混合；顶部按钮 / 播放控制 / 提示条去掉 `backdrop-filter`；背景律动默认关闭时整层 `.beat-flash`（含 SVG 噪点纹理）直接 `display:none`。
 - **精简 3D 合成层**：封面厚度层 8 → 4、黑胶边缘 4 → 2，视觉厚度不变，合成子层减半；光晕 / 反光 / 封面 / 黑胶的逐帧样式写入做了值变更守卫，静止或未开律动时几乎零写入。
-- **高频更新节流**：进度条宽度约 12.5Hz 更新（由 CSS `width` 过渡补帧，减少每帧布局）；时间文本只在整秒变化时更新；后端 `/api/events` 用状态签名缓存，不再每 40ms 重建整首 AMLL 歌词行；`/api/spectrum` 合并到约 45fps 推送（低音起音瞬间仍按 10ms 原速直推，保住打击感）。
+- **WebSocket 事件推送（取代轮询）**：WebUI 用单条 `/api/ws` 同时接收状态与频谱；`state.wake()` 与音频帧发布时主动 `notify` 推送线程，没有客户端时零开销、空闲时不重建整首 AMLL 歌词行（旧 SSE 接口仍兼容保留，WS 连不上时自动回退）。客户端可关闭本连接的频谱推送（低性能模式零收包）。
+- **高频更新节流**：进度条宽度约 12.5Hz 更新（由 CSS `width` 过渡补帧，减少每帧布局）；时间文本只在整秒变化时更新；频谱帧合并到约 45fps 推送，低音起音瞬间仍按 10ms 原速直推保住打击感；播放进度 `sync` 每 0.3s 一次，暂停时停发。
 - 参考来源见文末「[性能优化参考](#性能优化参考)」。
 
 ## 参与贡献
@@ -425,7 +428,7 @@ npm run build
 本项目在默认模式、低性能 / 兼容模式与性能自动保护上的取舍，参考了以下开源项目与公开资料（仅借鉴思路，代码为本项目独立实现）：
 
 - **[Apple Music Like Lyrics (AMLL)](https://github.com/amll-dev/applemusic-like-lyrics)**：官方性能说明指出弹簧物理动画开销较高，低性能设备可通过 `setEnableSpring(false)` 回退到 CSS `transition`，并单独关闭非当前行模糊；其动态背景组件默认以 30fps / 半分辨率渲染。本项目低性能模式的「弹簧→CSS 过渡 + 关模糊 + 保留逐字与缩放」即来自这套思路。
-- **[YesPlayMusic（a-M1NG fork）· AMLL 歌词整合与性能记录](https://github.com/a-M1NG/YesPlayMusic/blob/HEAD/docs/amll-integration.md)**：记录了把 AMLL 接入 Electron 播放器时的逐帧开销分析与实测数据，包括对高频进度写入做隔帧节流、把逐帧标量移出响应式系统、避免每帧触发全子树样式重算等；启发了本项目的高频更新节流、样式写入守卫，以及频谱 SSE 合并推送（仅低音起音瞬时放行）。
+- **[YesPlayMusic（a-M1NG fork）· AMLL 歌词整合与性能记录](https://github.com/a-M1NG/YesPlayMusic/blob/HEAD/docs/amll-integration.md)**：记录了把 AMLL 接入 Electron 播放器时的逐帧开销分析与实测数据，包括对高频进度写入做隔帧节流、把逐帧标量移出响应式系统、避免每帧触发全子树样式重算等；启发了本项目的高频更新节流、样式写入守卫，以及频谱推送合并限流与 WebSocket 单通道复用（仅低音起音瞬时放行）。
 - **[ArchoeraMvsync · 歌词失焦档位与帧预算](https://github.com/ArchoeraC/ArchoeraMvsync/blob/main/docs/lyrics-amll-alignment.md)**：其分析指出逐行高斯模糊的离屏层数随可见行数增长，弱机应改用「整层单次高斯 / 零离屏层轻量档」并加帧预算守卫自动降级。本项目据此区分「低性能模式（保留 2D 卡片、黑胶与温和过渡）」与「兼容模式（隐藏黑胶、关闭过渡与歌词模糊）」两档，并实现了只在持续低帧 / 卡死时介入的自动保护。
 - **[folia-major PR #900 · 歌词发光不再逐帧重新光栅化](https://github.com/chthollyphile/folia-major/pull/900)**：指出 `text-shadow`、模糊半径等绘制属性逐帧变化会让字形每帧重绘 / 重光栅化，改为固定绘制属性、只用合成层 `transform` / `opacity` 动画、仅对活跃层开启 `will-change` 后可显著降低光栅化耗时。本项目因此移除背景大图模糊层与逐帧变化的 `filter`，律动关闭时整层 `display:none`。
 - **[yuzhang-ai/web-animation-skill · Web animation performance](https://github.com/yuzhang-ai/web-animation-skill/blob/master/rules/performance.md)**：总结「只动画 `transform` / `opacity`、避免动画 `width` 等触发布局的属性、优先 CSS 关键帧而非 JS 逐帧、`will-change` 按需使用」等原则；本项目背景光团漂移全部交给 CSS 关键帧，3D 厚度子层精简、`will-change` 按需启用，进度条宽度改为低频更新 + CSS 过渡补帧。

@@ -232,6 +232,14 @@ class SpectrumHub:
             self.seq += 1
             frame["seq"] = self.seq
             self.frame = frame
+        # 通知实时推送通道有新音频帧（无客户端时回调里直接返回，几乎零开销）
+        with _hub_lock:
+            listeners = tuple(_spec_listeners)
+        for fn in listeners:
+            try:
+                fn()
+            except Exception:
+                pass
 
     def _reset_beat_state(self, full=True):
         self._env_hist.clear()
@@ -554,6 +562,14 @@ class SpectrumHub:
 
 _hub = None
 _hub_lock = threading.Lock()
+_spec_listeners = []
+
+
+def add_listener(fn):
+    """注册新音频帧发布回调（WebSocket 音频帧推送用，事件驱动而不是轮询 latest）。"""
+    with _hub_lock:
+        if fn not in _spec_listeners:
+            _spec_listeners.append(fn)
 
 
 def start(state):

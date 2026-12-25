@@ -2292,32 +2292,146 @@ function updateBpmHint(frame) {
   }
 }
 
-// 频谱 SSE：低性能/兼容模式直接关闭连接，连网络收包都不进浏览器；恢复时自动重连
-let specEs = null;
-function syncSpectrumStream() {
-  const want = !isLowPerf() && (amllSettings.spectrum !== false || !!amllSettings.beatPulse);
-  if (!want) {
-    if (specEs) {
-      try {
-        specEs.close();
-      } catch {
-        /* ignore */
-      }
-      specEs = null;
-    }
-    return;
-  }
-  if (specEs) return;
-  specEs = new EventSource("/api/spectrum");
-  specEs.onmessage = (ev) => {
-    if (isLowPerf()) return;
+// ===== 实时通道：单条 WebSocket 复用 full / sync / spectrum =====
+// 后端只在状态变化 / 新音频帧时主动推送，不再靠 SSE 定时轮询；
+// 低性能/兼容模式发一条控制指令让服务器暂停给本连接推频谱帧（零收包、零 JSON 解析）。
+// 若环境（如不支持 Upgrade 的反向代理）一直连不上 WS，则自动降级到旧 SSE 接口。
+let rtWs = null;
+let rtRetryTimer = 0;
+let rtRetryDelay = 700;
+let rtEverOpened = false;
+let rtFallbackSse = false;
+let rtWantSpectrum = true;
+let rtLegacySpecEs = null;
+
+function desiredSpectrum() {
+  return !isLowPerf() && (amllSettings.spectrum !== false || !!amllSettings.beatPulse);
+}
+
+function rtSend(obj) {
+  if (rtWs && rtWs.readyState === WebSocket.OPEN) {
     try {
-      const frame = JSON.parse(ev.data);
-      visual.setSpectrum(frame);
-      updateBpmHint(frame);
+      rtWs.send(JSON.stringify(obj));
     } catch {
       /* ignore */
     }
+  }
+}
+
+function syncSpectrumStream() {
+  const want = desiredSpectrum();
+  if (rtFallbackSse) {
+    if (!want) {
+      if (rtLegacySpecEs) {
+        try {
+          rtLegacySpecEs.close();
+        } catch {
+          /* ignore */
+        }
+        rtLegacySpecEs = null;
+      }
+      return;
+    }
+    if (rtLegacySpecEs) return;
+    rtLegacySpecEs = new EventSource("/api/spectrum");
+    rtLegacySpecEs.onmessage = (ev) => {
+      if (isLowPerf()) return;
+      try {
+        const frame = JSON.parse(ev.data);
+        visual.setSpectrum(frame);
+        updateBpmHint(frame);
+      } catch {
+        /* ignore */
+      }
+    };
+    return;
+  }
+  if (rtWantSpectrum !== want) {
+    rtWantSpectrum = want;
+    rtSend({ type: "spectrum", enabled: want });
+  }
+}
+
+function handleRealtimeMessage(data) {
+  if (!data || typeof data !== "object") return;
+  if (data.type === "full") applyFull(data);
+  else if (data.type === "sync") applySync(data);
+  else if (data.type === "spectrum") {
+    if (!desiredSpectrum()) return;
+    visual.setSpectrum(data);
+    updateBpmHint(data);
+  }
+}
+
+function startLegacySse() {
+  if (rtFallbackSse) return;
+  rtFallbackSse = true;
+  const es = new EventSource("/api/events");
+  es.onmessage = (ev) => {
+    try {
+      handleRealtimeMessage(JSON.parse(ev.data));
+    } catch {
+      /* ignore */
+    }
+  };
+  es.onerror = () => {
+    if (!clock.loaded) setMessage(t("连接中断，正在重试…"));
+  };
+  syncSpectrumStream();
+}
+
+function scheduleWsReconnect() {
+  clearTimeout(rtRetryTimer);
+  rtRetryTimer = setTimeout(connectRealtime, rtRetryDelay);
+  rtRetryDelay = Math.min(5000, Math.round(rtRetryDelay * 1.7));
+}
+
+function connectRealtime() {
+  clearTimeout(rtRetryTimer);
+  let sock;
+  try {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    sock = new WebSocket(`${proto}//${location.host}/api/ws`);
+  } catch {
+    startLegacySse();
+    return;
+  }
+  rtWs = sock;
+  let opened = false;
+  sock.onopen = () => {
+    if (rtWs !== sock) return;
+    opened = true;
+    rtEverOpened = true;
+    rtRetryDelay = 700;
+    // 每次连接/重连后同步当前频谱订阅状态
+    rtWantSpectrum = desiredSpectrum();
+    rtSend({ type: "spectrum", enabled: rtWantSpectrum });
+  };
+  sock.onmessage = (ev) => {
+    let data;
+    try {
+      data = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    handleRealtimeMessage(data);
+  };
+  sock.onerror = () => {
+    try {
+      sock.close();
+    } catch {
+      /* ignore */
+    }
+  };
+  sock.onclose = () => {
+    if (rtWs === sock) rtWs = null;
+    if (!clock.loaded) setMessage(t("连接中断，正在重试…"));
+    // 从未连接成功（如代理不支持 Upgrade）→ 自动降级到旧 SSE；连接过则退避重连 WS
+    if (!opened && !rtEverOpened) {
+      startLegacySse();
+      return;
+    }
+    scheduleWsReconnect();
   };
 }
 
@@ -2345,24 +2459,10 @@ window.addEventListener("blur", () => {
   guardActive = false;
 });
 
-const es = new EventSource("/api/events");
 window.addEventListener("resize", () => {
   fitTrackText();
   scheduleCenterShift();
 });
-es.onmessage = (ev) => {
-  let data;
-  try {
-    data = JSON.parse(ev.data);
-  } catch {
-    return;
-  }
-  if (data.type === "full") applyFull(data);
-  else if (data.type === "sync") applySync(data);
-};
-es.onerror = () => {
-  if (!clock.loaded) setMessage(t("连接中断，正在重试…"));
-};
 
 // ===== 性能自动监测：只针对持续低帧 / 持续卡死，短时抖动一律不拦 =====
 // - <15 FPS：连续 10 个约 1s 窗口都 <15 才提示开启低性能（带一键开启按钮），提示后冷却 5 分钟
@@ -2586,3 +2686,4 @@ if (amllSettings.immersive) {
   setTimeout(() => toast(t("沉浸模式已开启 · {hint}", { hint: immersiveExitHint() }), 2800), 500);
 }
 requestAnimationFrame(tick);
+connectRealtime();

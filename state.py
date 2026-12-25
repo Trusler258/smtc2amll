@@ -13,6 +13,7 @@ class AppState:
     def __init__(self):
         self.lock = threading.RLock()
         self.wake_event = threading.Event()   # 任何可见状态变化都立即唤醒渲染线程（无帧率上限）
+        self._change_listeners = []           # 状态变化回调（WebSocket 实时推送用，事件驱动不再轮询）
         self.stop = False
         self.control = None
         self.gen = 0                 # 曲目代号：每次切歌 +1，旧歌词结果按它丢弃
@@ -47,9 +48,20 @@ class AppState:
         self.detect_perf = 0.0       # 新曲目信息确认时刻
         self.first_render_perf = 0.0
 
+    def add_change_listener(self, fn):
+        """注册状态变化回调（在 wake() 时同步调用，回调里只做 notify 等极轻操作）。"""
+        if fn not in self._change_listeners:
+            self._change_listeners.append(fn)
+
     def wake(self):
-        """状态已变：立刻唤醒渲染线程重画当前帧。"""
+        """状态已变：立刻唤醒渲染线程重画当前帧，并通知实时通道推送。"""
         self.wake_event.set()
+        if self._change_listeners:
+            for fn in tuple(self._change_listeners):
+                try:
+                    fn()
+                except Exception:
+                    pass
 
     def eff_ms(self, now_perf=None):
         """当前播放位置（毫秒）。暂停时冻结在锚点位置。"""

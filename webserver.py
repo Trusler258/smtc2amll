@@ -1,4 +1,6 @@
+import base64
 import copy
+import hashlib
 import json
 import mimetypes
 import os
@@ -155,6 +157,158 @@ def _state_sig(state):
         )
 
 
+# ===== WebSocket 实时通道（单连接复用 full / sync / spectrum，事件驱动，不轮询） =====
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def _ws_encode(payload, opcode=0x1):
+    """服务端→客户端帧：FIN=1、不掩码（RFC 6455）。"""
+    n = len(payload)
+    head = bytearray([0x80 | (opcode & 0x0F)])
+    if n < 126:
+        head.append(n)
+    elif n < 65536:
+        head.append(126)
+        head += n.to_bytes(2, "big")
+    else:
+        head.append(127)
+        head += n.to_bytes(8, "big")
+    return bytes(head) + payload
+
+
+class _WsClient:
+    """单个 WebSocket 连接：写帧带锁（推送线程与心跳/控制帧互不交错）。"""
+
+    def __init__(self, wfile):
+        self.wfile = wfile
+        self.lock = threading.Lock()
+        self.alive = True
+        self.want_spectrum = True
+        self.needs_full = True
+
+    def _write(self, opcode, payload):
+        data = _ws_encode(payload, opcode)
+        with self.lock:
+            if not self.alive:
+                return False
+            try:
+                self.wfile.write(data)
+                self.wfile.flush()
+                return True
+            except Exception:
+                self.alive = False
+                return False
+
+    def send_text(self, text):
+        return self._write(0x1, text.encode("utf-8"))
+
+    def send_control(self, opcode, payload=b""):
+        return self._write(opcode, payload)
+
+
+class _WsHub:
+    """状态 / 频谱变化时主动推送；没有任何连接时完全不工作（零轮询开销）。"""
+
+    def __init__(self, state):
+        self.state = state
+        self.cv = threading.Condition()
+        self.clients = []
+        self.last_sig = None
+        self.last_sync = 0.0
+        self.spec_seq = -1
+        self.spec_last_sent = 0.0
+        self.spec_last_rel = 1.0
+        self.spec_last_any = 0.0
+
+    def start(self):
+        self.state.add_change_listener(self.notify)
+        try:
+            spectrum.add_listener(self.notify)
+        except Exception:
+            pass
+        threading.Thread(target=self._run, name="ws-hub", daemon=True).start()
+
+    def notify(self):
+        # 没有客户端时直接返回：频谱 100Hz / 状态变化都不会唤醒推送循环
+        if not self.clients:
+            return
+        with self.cv:
+            self.cv.notify_all()
+
+    def add(self, client):
+        with self.cv:
+            self.clients.append(client)
+            self.cv.notify_all()
+
+    def remove(self, client):
+        with self.cv:
+            if client in self.clients:
+                self.clients.remove(client)
+
+    def _run(self):
+        while True:
+            with self.cv:
+                # 有连接且正在播放时 0.1s 兜底一次（做 0.3s sync 节拍）；其余靠事件通知唤醒
+                timeout = 0.1 if (self.clients and self.state.playing) else 1.0
+                self.cv.wait(timeout)
+            try:
+                self._tick()
+            except Exception:
+                pass
+
+    def _tick(self):
+        with self.cv:
+            clients = list(self.clients)
+        if not clients:
+            return
+        now = time.monotonic()
+        # 1) 状态：签名变化 / 新连接 → full；播放中每 0.3s → sync
+        sig = _state_sig(self.state)
+        need_full = any(c.needs_full for c in clients)
+        if need_full or sig != self.last_sig:
+            self.last_sig = sig
+            full = _build_full(self.state)
+            text = json.dumps(full, ensure_ascii=False, separators=(",", ":"))
+            self.last_sync = now
+            for c in clients:
+                c.needs_full = False
+                if not c.send_text(text):
+                    self.remove(c)
+        elif self.state.playing and now - self.last_sync >= 0.3:
+            sync = _build_sync(self.state)
+            text = json.dumps(sync, ensure_ascii=False, separators=(",", ":"))
+            self.last_sync = now
+            for c in clients:
+                if not c.send_text(text):
+                    self.remove(c)
+        # 2) 频谱：只推给需要频谱的连接；普通帧约 45fps，起音瞬时放行
+        want_spec = [c for c in clients if c.want_spectrum and c.alive]
+        if not want_spec:
+            return
+        if spectrum.current_seq() == self.spec_seq:
+            return
+        frame = spectrum.latest()
+        if frame["seq"] == self.spec_seq:
+            return
+        active_now = bool(frame.get("active"))
+        if active_now:
+            rel = float(frame.get("bass_rel") or 0.0)
+            onset = (rel - self.spec_last_rel >= 0.16) and (now - self.spec_last_sent >= 0.010)
+            if not onset and (now - self.spec_last_sent < 0.021):
+                return
+        elif now - self.spec_last_any < 0.5:
+            return
+        self.spec_seq = frame["seq"]
+        self.spec_last_any = now
+        self.spec_last_sent = now
+        if active_now:
+            self.spec_last_rel = rel
+        text = json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
+        for c in want_spec:
+            if not c.send_text(text):
+                self.remove(c)
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # SSE 每 10ms 写一次小块，必须关掉 Nagle，避免小包等待 ACK 被延迟几十~几百 ms
@@ -194,6 +348,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path == "/api/ws":
+            return self._websocket()
         if path == "/api/events":
             return self._sse()
         if path == "/api/spectrum":
@@ -474,6 +630,78 @@ class _Handler(BaseHTTPRequestHandler):
         cache = "public, max-age=31536000, immutable" if "/assets/" in full_path.replace("\\", "/") else "no-cache"
         self._send(200, data, ctype, cache)
 
+    def _websocket(self):
+        """RFC 6455 握手；之后 handler 线程负责读客户端的控制帧（close/ping/指令），
+        业务数据由 _WsHub 推送线程按状态/频谱事件主动下发。"""
+        upgrade = (self.headers.get("Upgrade") or "").lower()
+        key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        hub = getattr(self.server, "ws_hub", None)
+        if upgrade != "websocket" or not key or hub is None:
+            return self._json({"ok": False, "error": "websocket upgrade required"}, 400)
+        accept = base64.b64encode(
+            hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.close_connection = True
+        client = _WsClient(self.wfile)
+        hub.add(client)
+        try:
+            self.connection.settimeout(45.0)
+            while client.alive:
+                try:
+                    hdr = self.rfile.read(2)
+                except socket.timeout:
+                    # 45s 无客户端数据 → 发 ping 心跳探测连接是否还活着
+                    if not client.send_control(0x9, b"hb"):
+                        break
+                    continue
+                except Exception:
+                    break
+                if not hdr or len(hdr) < 2:
+                    break
+                opcode = hdr[0] & 0x0F
+                masked = bool(hdr[1] & 0x80)
+                length = hdr[1] & 0x7F
+                try:
+                    if length == 126:
+                        ext = self.rfile.read(2)
+                        if len(ext) < 2:
+                            break
+                        length = int.from_bytes(ext, "big")
+                    elif length == 127:
+                        ext = self.rfile.read(8)
+                        if len(ext) < 8:
+                            break
+                        length = int.from_bytes(ext, "big")
+                    if length > 65536:
+                        break
+                    mask = self.rfile.read(4) if masked else b""
+                    payload = self.rfile.read(length) if length else b""
+                except Exception:
+                    break
+                if masked and payload:
+                    payload = bytes(payload[i] ^ mask[i & 3] for i in range(len(payload)))
+                if opcode == 0x8:  # close
+                    client.send_control(0x8, b"")
+                    break
+                if opcode == 0x9:  # ping
+                    client.send_control(0xA, payload)
+                elif opcode == 0x1:  # 客户端控制指令（如暂停/恢复频谱推送）
+                    try:
+                        msg = json.loads(payload.decode("utf-8"))
+                        if isinstance(msg, dict) and msg.get("type") == "spectrum":
+                            client.want_spectrum = bool(msg.get("enabled", True))
+                            hub.notify()
+                    except Exception:
+                        pass
+        finally:
+            client.alive = False
+            hub.remove(client)
+
     def _sse(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -607,5 +835,7 @@ def start(state, port=None):
     except OSError as exc:
         print(f"[web] 启动失败（端口 {port}）: {exc}")
         return None, port
+    srv.ws_hub = _WsHub(state)
+    srv.ws_hub.start()
     threading.Thread(target=srv.serve_forever, name="webui", daemon=True).start()
     return srv, port
