@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 16
+CACHE_VERSION = 17   # 17: 修复歌名同名歌词行被 _is_junk 误删，旧缓存作废重拉
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -154,7 +154,9 @@ def _is_junk(t, n_title="", n_artist=""):
     flat = re.sub(r"[\s\-_—–·•:：,.，。、!！?？()（）\[\]『』「」\"'“”‘’/\\|]", "", low)
     flat_title = re.sub(r"[\s\-_—–·•:：,.，。、!！?？()（）\[\]『』「」\"'“”‘’/\\|]", "", n_title)
     flat_artist = re.sub(r"\s+", "", n_artist)
-    if flat_title and (flat == flat_title or (flat_artist and flat == flat_title + flat_artist)):
+    # 只过滤「歌名+歌手」连写的标题行；不能单独比较歌名——歌词里出现歌名（如
+    # 《北京欢迎你》副歌整句就是歌名）不能被当成标题行删掉
+    if flat_title and flat_artist and flat == flat_title + flat_artist:
         return True
     if n_title and n_artist and n_artist in low and ("-" in t or "—" in t) and len(t) <= 80:
         return True

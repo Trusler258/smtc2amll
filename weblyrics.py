@@ -10,6 +10,39 @@ _ROLE_MAP = {
 }
 _BRACKET_RE = re.compile(r"^\s*[（(\[【]\s*([^）)\]】]{1,16})\s*[）)\]】]\s*")
 _COLON_RE = re.compile(r"^\s*([^:：\s]{1,16})\s*[:：]\s*")
+# 整行纯署名（「成龙：」「王霞/李双松：」「合：」）——群星合唱里每句前标注演唱者
+_SIGN_NAME_RE = re.compile(
+    r"^\s*([^\s:：,，。.!！?？;；、]{1,12}"
+    r"(?:\s*[/&、]\s*[^\s:：,，。.!！?？;；、]{1,12}){0,6})\s*[:：]\s*$"
+)
+_ROLE_LABELS = {"male": "男", "female": "女", "chorus": "合唱"}
+
+
+def _signature_name(plain):
+    """纯署名行返回歌手名（去掉冒号），否则 None。"""
+    m = _SIGN_NAME_RE.match(plain or "")
+    if not m:
+        return None
+    return m.group(1).strip()
+
+
+def _role_label(kind):
+    if not kind:
+        return None
+    if kind.startswith("artist:"):
+        return kind.split(":", 1)[1]
+    return _ROLE_LABELS.get(kind, kind)
+
+
+def _sub_with_role(label, trans):
+    """小字幕：歌手名作为小字（类比翻译行），有翻译时拼接显示。"""
+    trans = (trans or "").strip()
+    label = (label or "").strip()
+    if not label:
+        return trans
+    return f"{label} · {trans}" if trans else label
+
+
 _ARTIST_SPLIT_RE = re.compile(
     r"\s*(?:/|、|,|，|&|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bvs\.?\b)\s*", re.I)
 
@@ -200,6 +233,7 @@ def build_amll_lines(doc, artist_hint=""):
     artist_parts = _artist_parts(artist_hint)
     raw = []
     current_role = None
+    current_label = None
     role_order = []
     seen_roles = set()
 
@@ -217,7 +251,7 @@ def build_amll_lines(doc, artist_hint=""):
                 "main": [], "bg": bg_w, "start": start, "end": end,
                 "trans": (ln.get("trans") or "").strip(),
                 "rom": (ln.get("rom") or "").strip(),
-                "role": None, "duet": False,
+                "role": None, "duet": False, "label": None,
             })
             continue
         plain = "".join(w["word"] for w in words)
@@ -225,9 +259,16 @@ def build_amll_lines(doc, artist_hint=""):
         if kind is not None:
             words = _trim_words(words, prefix_len)
             current_role = kind
+            current_label = _role_label(kind)
             if kind != "chorus" and kind not in seen_roles:
                 seen_roles.add(kind)
                 role_order.append(kind)
+        else:
+            # 整行只有「歌手名：」的署名行：不作为歌词行显示，改为后续歌词的小字幕
+            sig = _signature_name(plain)
+            if sig is not None:
+                current_label = sig
+                continue
         words = _clean_words(words)
         if not words:
             continue
@@ -245,6 +286,7 @@ def build_amll_lines(doc, artist_hint=""):
             "rom": (ln.get("rom") or "").strip(),
             "role": current_role,
             "duet": ln.get("duet"),
+            "label": current_label,
         })
 
     duet_roles = [r for r in role_order if r != "chorus"]
@@ -259,8 +301,9 @@ def build_amll_lines(doc, artist_hint=""):
             is_duet = bool(r["duet"])
         main_w, bg_w = r["main"], r["bg"]
         rom = r.get("rom") or ""
+        sub = _sub_with_role(r.get("label"), r["trans"])
         if main_w:
-            out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
+            out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, sub, rom, r["role"]))
             if bg_w:
                 out.append(_make_line(bg_w, bg_w[0]["startTime"], bg_w[-1]["endTime"],
                                       True, False, "", "", r["role"]))
@@ -273,5 +316,5 @@ def build_amll_lines(doc, artist_hint=""):
                 last["words"].extend(_to_word_list(bg_w))
                 last["endTime"] = max(last["endTime"], bg_w[-1]["endTime"])
             else:
-                out.append(_make_line(bg_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
+                out.append(_make_line(bg_w, r["start"], r["end"], False, is_duet, sub, rom, r["role"]))
     return out
