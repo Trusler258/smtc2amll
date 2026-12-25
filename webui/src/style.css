@@ -1418,34 +1418,39 @@ input[type="range"]::-moz-range-thumb {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  /* 全屏主题色底色：从封面提取的主色 / 第二主色 / 第三主色铺满四角与中心（纯 CSS 渐变，无图片模糊层） */
+  /* 全屏主题色底色：从封面提取的主色 / 第二主色 / 第三主色铺满四角与中心 */
   background:
-    radial-gradient(120% 110% at 0% 0%, hsl(var(--h1) 82% 33%) 0%, transparent 62%),
-    radial-gradient(115% 110% at 100% 4%, hsl(var(--h2) 76% 28%) 0%, transparent 60%),
-    radial-gradient(120% 110% at 96% 100%, hsl(var(--h3) 78% 27%) 0%, transparent 62%),
-    radial-gradient(115% 110% at 0% 100%, hsl(var(--h2) 74% 24%) 0%, transparent 64%),
-    radial-gradient(82% 74% at 50% 46%, hsl(var(--h1) 80% 28% / 0.92) 0%, transparent 76%),
-    #0c0b16;
+    radial-gradient(120% 115% at 0% 0%, hsl(var(--h1) 55% 25%) 0%, transparent 62%),
+    radial-gradient(115% 115% at 100% 100%, hsl(var(--h2) 55% 23%) 0%, transparent 64%),
+    radial-gradient(105% 105% at 100% 0%, hsl(var(--h3) 50% 21%) 0%, transparent 58%),
+    radial-gradient(115% 115% at 0% 100%, hsl(var(--h2) 48% 19%) 0%, transparent 62%),
+    #0b0b14;
   contain: strict;
 }
 
-/* 封面取色流动光团：纯径向渐变（无 140vmax 封面大图、无 filter blur），只做合成层 transform 漂移 */
+/* 封面模糊流动层：JS 用 canvas 预模糊成 24×24→64×64 小图（--cover-blur，几 KB），
+   浏览器双线性放大成大色场——保留原版封面模糊的色块与明暗层次，
+   但没有 GPU blur 滤镜、没有 140vmax 大图纹理，三层只改 transform 漂移。
+   封面未就绪/生成失败时回退到封面取色的径向渐变光团。 */
 .amll-backdrop i {
   position: absolute;
-  width: 96vmax;
-  height: 96vmax;
+  width: 128vmax;
+  height: 128vmax;
   left: 50%;
   top: 50%;
-  margin: -48vmax 0 0 -48vmax;
-  border-radius: 50%;
-  background: radial-gradient(
+  margin: -64vmax 0 0 -64vmax;
+  background-image: var(--cover-blur, radial-gradient(
     circle at 50% 50%,
-    hsl(var(--h1) 92% 56% / 0.78) 0%,
-    hsl(var(--h1) 86% 46% / 0.36) 38%,
+    hsl(var(--h1) 84% 54% / 0.78) 0%,
+    hsl(var(--h1) 78% 44% / 0.36) 38%,
     transparent 70%
-  );
-  opacity: var(--bg-glow-o, 0.84);
-  animation: bg-flow-a calc(19s * var(--bg-dur-scale, 1)) linear infinite;
+  ));
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  border-radius: 42% 58% 55% 45% / 49% 45% 55% 51%;
+  opacity: var(--bg-glow-o, 0.6);
+  animation: bg-flow-a calc(17s * var(--bg-dur-scale, 1)) linear infinite;
   transform: translateZ(0);
   backface-visibility: hidden;
   will-change: transform;
@@ -1453,27 +1458,29 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .amll-backdrop i:nth-child(2) {
-  translate: 22vmax -14vmax;
-  background: radial-gradient(
+  translate: 18vmax -12vmax;
+  background-image: var(--cover-blur, radial-gradient(
     circle at 50% 50%,
     rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.7) 0%,
     rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.3) 40%,
     transparent 70%
-  );
+  ));
   animation-name: bg-flow-b;
-  animation-duration: calc(23s * var(--bg-dur-scale, 1));
+  animation-duration: calc(21s * var(--bg-dur-scale, 1));
+  opacity: calc(var(--bg-glow-o, 0.6) * 0.9);
 }
 
 .amll-backdrop i:nth-child(3) {
-  translate: -24vmax 16vmax;
-  background: radial-gradient(
+  translate: -20vmax 14vmax;
+  background-image: var(--cover-blur, radial-gradient(
     circle at 50% 50%,
-    hsl(var(--h3) 88% 54% / 0.66) 0%,
-    hsl(var(--h3) 82% 44% / 0.3) 40%,
+    hsl(var(--h3) 84% 52% / 0.66) 0%,
+    hsl(var(--h3) 78% 42% / 0.3) 40%,
     transparent 70%
-  );
+  ));
   animation-name: bg-flow-c;
-  animation-duration: calc(28s * var(--bg-dur-scale, 1));
+  animation-duration: calc(26s * var(--bg-dur-scale, 1));
+  opacity: calc(var(--bg-glow-o, 0.6) * 0.84);
 }
 
 /* 极光光团：本身已是柔和径向渐变，不再叠加 96px 高斯模糊与全屏 screen 混合，只保留纯 transform 漂移 */

@@ -639,7 +639,8 @@ function applyAmllSettings() {
   root.style.setProperty("--bg-blur", `${s.bgBlur}px`);
   // 「背景模糊」滑块现在控制封面取色光团的柔和程度：数值越大，光团越淡越朦胧（无需 GPU 模糊滤镜）
   const bgSoft = Math.max(0, Math.min(1, (Number(s.bgBlur) - 20) / 140));
-  root.style.setProperty("--bg-glow-o", (1.0 - bgSoft * 0.36).toFixed(3));
+  // 默认 0.60 对应旧版三层封面模糊层的 0.60 / 0.54 / 0.50；滑块越大越淡越朦胧
+  root.style.setProperty("--bg-glow-o", (0.78 - bgSoft * 0.36).toFixed(3));
   const lyricFont = cleanFontName(s.lyricFont);
   if (lyricFont) {
     root.style.setProperty(
@@ -1232,9 +1233,76 @@ function rgbToHsl(r, g, b) {
   return [h, s * 100, l * 100];
 }
 
+function clearCoverBlur() {
+  root.style.removeProperty("--cover-blur");
+}
+
+// 旧版背景的「封面模糊流动」观感来自大图 + CSS blur；这里改为一次性在 canvas 里生成
+// 24×24 → 64×64 的预模糊小图（已烘焙 saturate 1.85 / brightness 0.72），CSS 背景双线性放大。
+// 效果接近原来的封面模糊色场，但只是一张几 KB 的小纹理：零 GPU filter、几乎零显存/采样成本。
+function buildCoverBlurDataUrl(img) {
+  try {
+    const S = 24;
+    const sm = document.createElement("canvas");
+    sm.width = S;
+    sm.height = S;
+    const sctx = sm.getContext("2d", { willReadFrequently: true });
+    sctx.drawImage(img, 0, 0, S, S);
+    const sd = sctx.getImageData(0, 0, S, S);
+    const d = sd.data;
+    const tmp = new Uint8ClampedArray(d);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = Math.min(S - 1, Math.max(0, y + dy));
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = Math.min(S - 1, Math.max(0, x + dx));
+            const j = (yy * S + xx) * 4;
+            r += tmp[j];
+            g += tmp[j + 1];
+            b += tmp[j + 2];
+            n++;
+          }
+        }
+        r /= n;
+        g /= n;
+        b /= n;
+        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const i = (y * S + x) * 4;
+        d[i] = Math.max(0, Math.min(255, (l + (r - l) * 1.85) * 0.72));
+        d[i + 1] = Math.max(0, Math.min(255, (l + (g - l) * 1.85) * 0.72));
+        d[i + 2] = Math.max(0, Math.min(255, (l + (b - l) * 1.85) * 0.72));
+        d[i + 3] = 255;
+      }
+    }
+    sctx.putImageData(sd, 0, 0);
+    const out = document.createElement("canvas");
+    out.width = 64;
+    out.height = 64;
+    const octx = out.getContext("2d");
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = "high";
+    octx.drawImage(sm, 0, 0, 64, 64);
+    return out.toDataURL("image/png");
+  } catch {
+    return "";
+  }
+}
+
 // 从封面取色：加权平均色作主色 h1 / 强调色，再按 30° 色相桶挑出封面里真正存在的
-// 第二、第三主色（h2 / h3），让纯色彩渐变背景也能保留封面的多色层次与氛围。
+// 第二、第三主色（h2 / h3），让取色背景也能保留封面的多色层次与氛围。
 function extractPalette(img) {
+  try {
+    const blurUrl = buildCoverBlurDataUrl(img);
+    if (blurUrl) root.style.setProperty("--cover-blur", `url("${blurUrl}")`);
+    else clearCoverBlur();
+  } catch {
+    clearCoverBlur();
+  }
   try {
     const c = document.createElement("canvas");
     c.width = 24;
@@ -1367,6 +1435,8 @@ function setCover(data) {
   if (key === lastCoverKey) return;
   lastCoverKey = key;
   const applyImages = (url) => {
+    // 换封面期间先撤掉旧的预模糊色场，新封面 onload 后由 extractPalette 重新生成
+    clearCoverBlur();
     ui.albumCoverImg.src = url;
     ui.vinylLabelImg.src = url;
   };

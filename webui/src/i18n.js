@@ -94,7 +94,7 @@ const EN = {
   "切歌色调渐变": "Palette Transition",
   "切歌/封面取色变化时主题色平滑过渡；关闭立即换色": "Smooth theme color transition on track change / cover recolor; off = instant switch",
   "背景柔化": "Background Softness",
-  "封面取色光团的柔和程度（数值越大光团越淡越朦胧；纯色彩渐变，无模糊滤镜开销）": "Softness of cover-color glow blobs (higher = dimmer and more diffuse; pure color gradients with no blur filter)",
+  "封面流动色场的柔和程度（数值越大色场越淡越朦胧；预模糊小图放大，无 GPU 模糊滤镜）": "Softness of the flowing cover color field (higher = dimmer and more diffuse; pre-blurred tiny image scaled up, no GPU blur filter)",
   "音乐律动": "Musical Pulse",
   "背景律动": "Beat Pulse",
   "按歌曲 BPM 微微闪动（等待音频分析）": "Subtle pulse driven by the song's BPM (waiting for audio analysis)",
