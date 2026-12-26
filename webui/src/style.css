@@ -363,19 +363,27 @@ img {
   text-shadow: 0 1px 14px rgba(0, 0, 0, 0.35);
 }
 
-/* 合唱署名小字幕走 romanization 字段：把它排到歌词行上方（小字），不再占用翻译行位置 */
-.amll-lyric-player [data-amll-role="line"]:has([data-amll-role="romanization"]) {
-  display: flex;
-  flex-direction: column;
+/* AMLL 会给每一行都创建空的 romanization 占位元素：空时必须完全不参与布局 */
+.amll-lyric-player [data-amll-role="romanization"]:empty {
+  display: none;
 }
 
-.amll-lyric-player [data-amll-role="romanization"] {
-  order: -1;
+/* 合唱署名小字幕走 romanization 字段，显示在歌词上方的小字。
+   注意：绝不能把行改成 flex/其他改变块级布局的属性——AMLL 的亮层/暗层
+   (LineBrightness) 用块级几何克隆主行副本，行布局一变副本就错位成两份字。
+   这里保持行原样，只在其上方撑出 padding，再把小字绝对定位进留白里（左/右按行文本对齐）。 */
+.amll-lyric-player [data-amll-role="line"]:has(> [data-amll-role="romanization"]:not(:empty)) {
+  padding-top: 1em;
+}
+
+.amll-lyric-player [data-amll-role="romanization"]:not(:empty) {
+  position: absolute;
+  top: 0.12em;
+  left: 0.2em;
+  right: 0.2em;
   font-size: 0.4em;
   line-height: 1.35;
-  margin-top: 0;
-  /* 与下方主歌词字形留出明确空隙（主行带 -1em 负 margin，间距不够会贴在一起） */
-  margin-bottom: 0.8em;
+  margin: 0;
   opacity: 0.55;
 }
 
