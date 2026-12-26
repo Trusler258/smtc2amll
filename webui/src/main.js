@@ -1501,7 +1501,7 @@ function lyricLines(raw) {
     startTime: Number(ln.startTime),
     endTime: Number(ln.endTime),
     translatedLyric: (ln.translatedLyric || "").trim(),
-    romanLyric: "",
+    romanLyric: (ln.romanLyric || "").trim(),
     isBG: !!ln.isBG,
     isDuet: !!ln.isDuet,
     words: (ln.words || []).map((w) => ({

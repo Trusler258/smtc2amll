@@ -34,13 +34,14 @@ def _role_label(kind):
     return _ROLE_LABELS.get(kind, kind)
 
 
-def _sub_with_role(label, trans):
-    """小字幕：歌手名作为小字（类比翻译行），有翻译时拼接显示。"""
-    trans = (trans or "").strip()
+def _roman_with_role(label, rom):
+    """合唱署名小字幕走音译行字段（romanLyric）：前端把它排在歌词行上方的小字，
+    不占用翻译行位置（translatedLyric 只放真正的翻译）。已有音译时拼接显示。"""
     label = (label or "").strip()
+    rom = (rom or "").strip()
     if not label:
-        return trans
-    return f"{label} · {trans}" if trans else label
+        return rom
+    return f"{label} · {rom}" if rom else label
 
 
 _ARTIST_SPLIT_RE = re.compile(
@@ -234,6 +235,7 @@ def build_amll_lines(doc, artist_hint=""):
     raw = []
     current_role = None
     current_label = None
+    label_pending = False      # 只有歌手名变化后的第一句才显示小字幕（不每句重复）
     role_order = []
     seen_roles = set()
 
@@ -259,7 +261,10 @@ def build_amll_lines(doc, artist_hint=""):
         if kind is not None:
             words = _trim_words(words, prefix_len)
             current_role = kind
-            current_label = _role_label(kind)
+            new_label = _role_label(kind)
+            if new_label != current_label:
+                current_label = new_label
+                label_pending = True
             if kind != "chorus" and kind not in seen_roles:
                 seen_roles.add(kind)
                 role_order.append(kind)
@@ -267,7 +272,9 @@ def build_amll_lines(doc, artist_hint=""):
             # 整行只有「歌手名：」的署名行：不作为歌词行显示，改为后续歌词的小字幕
             sig = _signature_name(plain)
             if sig is not None:
-                current_label = sig
+                if sig != current_label:
+                    current_label = sig
+                    label_pending = True
                 continue
         words = _clean_words(words)
         if not words:
@@ -286,8 +293,9 @@ def build_amll_lines(doc, artist_hint=""):
             "rom": (ln.get("rom") or "").strip(),
             "role": current_role,
             "duet": ln.get("duet"),
-            "label": current_label,
+            "label": current_label if label_pending else None,
         })
+        label_pending = False
 
     duet_roles = [r for r in role_order if r != "chorus"]
     side = {r: (1 if i % 2 == 1 else 0) for i, r in enumerate(duet_roles)}
@@ -300,10 +308,9 @@ def build_amll_lines(doc, artist_hint=""):
         else:
             is_duet = bool(r["duet"])
         main_w, bg_w = r["main"], r["bg"]
-        rom = r.get("rom") or ""
-        sub = _sub_with_role(r.get("label"), r["trans"])
+        rom = _roman_with_role(r.get("label"), r.get("rom"))
         if main_w:
-            out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, sub, rom, r["role"]))
+            out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
             if bg_w:
                 out.append(_make_line(bg_w, bg_w[0]["startTime"], bg_w[-1]["endTime"],
                                       True, False, "", "", r["role"]))
@@ -316,5 +323,5 @@ def build_amll_lines(doc, artist_hint=""):
                 last["words"].extend(_to_word_list(bg_w))
                 last["endTime"] = max(last["endTime"], bg_w[-1]["endTime"])
             else:
-                out.append(_make_line(bg_w, r["start"], r["end"], False, is_duet, sub, rom, r["role"]))
+                out.append(_make_line(bg_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
     return out

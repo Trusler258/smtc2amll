@@ -363,9 +363,18 @@ img {
   text-shadow: 0 1px 14px rgba(0, 0, 0, 0.35);
 }
 
-[data-amll-role="romanization"] {
-  font-size: 0.47em;
-  opacity: 0.4;
+/* 合唱署名小字幕走 romanization 字段：把它排到歌词行上方（小字），不再占用翻译行位置 */
+.amll-lyric-player [data-amll-role="line"]:has([data-amll-role="romanization"]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.amll-lyric-player [data-amll-role="romanization"] {
+  order: -1;
+  font-size: 0.4em;
+  margin-top: 0;
+  margin-bottom: 0.12em;
+  opacity: 0.55;
 }
 
 body.hide-subs [data-amll-role="translation"],
