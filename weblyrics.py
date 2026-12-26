@@ -273,12 +273,18 @@ def build_amll_lines(doc, artist_hint=""):
                 seen_roles.add(kind)
                 role_order.append(kind)
         else:
-            # 整行只有「歌手名：」的署名行：不作为歌词行显示，改为后续歌词的小字幕
+            # 整行只有「歌手名：」的署名行：不作为歌词行显示，改为后续歌词的小字幕，
+            # 同时记为对唱角色（参与左右对齐分配）
             sig = _signature_name(plain)
             if sig is not None:
                 if sig != current_label:
                     current_label = sig
                     label_pending = True
+                key = "name:" + sig
+                current_role = key
+                if key not in seen_roles:
+                    seen_roles.add(key)
+                    role_order.append(key)
                 continue
         words = _clean_words(words)
         if not words:
@@ -301,9 +307,19 @@ def build_amll_lines(doc, artist_hint=""):
         })
         label_pending = False
 
+    # 对唱左右分配：按各角色「主歌词行数」从多到少排序后左右交替
+    # → 两个人时歌词量多者左对齐（side 0）、少者右对齐（side 1）；量相同按出场顺序
+    counts = {}
+    for r in raw:
+        rl = r.get("role")
+        if rl and r["main"]:
+            counts[rl] = counts.get(rl, 0) + 1
     duet_roles = [r for r in role_order if r != "chorus"]
-    side = {r: (1 if i % 2 == 1 else 0) for i, r in enumerate(duet_roles)}
-    duet_active = len(duet_roles) >= 2
+    order_idx = {r: i for i, r in enumerate(role_order)}
+    ranked = sorted(duet_roles, key=lambda r: (-counts.get(r, 0), order_idx[r]))
+    side = {r: (i % 2) for i, r in enumerate(ranked)}
+    # 只在恰好两个人（对唱）时启用左右分布；多人合唱（如群星）保持全部左对齐，避免逐句左右乱跳
+    duet_active = len(ranked) == 2
 
     out = []
     for r in raw:
