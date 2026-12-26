@@ -372,8 +372,10 @@ img {
 .amll-lyric-player [data-amll-role="romanization"] {
   order: -1;
   font-size: 0.4em;
+  line-height: 1.35;
   margin-top: 0;
-  margin-bottom: 0.12em;
+  /* 与下方主歌词字形留出明确空隙（主行带 -1em 负 margin，间距不够会贴在一起） */
+  margin-bottom: 0.8em;
   opacity: 0.55;
 }
 
