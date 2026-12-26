@@ -10,10 +10,11 @@ _ROLE_MAP = {
 }
 _BRACKET_RE = re.compile(r"^\s*[（(\[【]\s*([^）)\]】]{1,16})\s*[）)\]】]\s*")
 _COLON_RE = re.compile(r"^\s*([^:：\s]{1,16})\s*[:：]\s*")
-# 整行纯署名（「成龙：」「王霞/李双松：」「合：」）——群星合唱里每句前标注演唱者
+# 整行纯署名（「成龙：」「王霞/李双松：」「揽佬SKAI ISYOURGOD：」「合：」）——
+# 群星合唱 / 合作曲里每句前标注演唱者；名字里允许空格（英文名、中英混写）
+_SIGN_PART = r"[^\s:：,，。.!！?？;；、/&]{1,24}(?:\s+[^\s:：,，。.!！?？;；、/&]{1,24})*"
 _SIGN_NAME_RE = re.compile(
-    r"^\s*([^\s:：,，。.!！?？;；、]{1,12}"
-    r"(?:\s*[/&、]\s*[^\s:：,，。.!！?？;；、]{1,12}){0,6})\s*[:：]\s*$"
+    rf"^\s*({_SIGN_PART}(?:\s*[/&、]\s*{_SIGN_PART})*)\s*[:：]\s*$"
 )
 _ROLE_LABELS = {"male": "男", "female": "女", "chorus": "合唱"}
 
@@ -23,7 +24,10 @@ def _signature_name(plain):
     m = _SIGN_NAME_RE.match(plain or "")
     if not m:
         return None
-    return m.group(1).strip()
+    name = m.group(1).strip()
+    if len(name) > 40:
+        return None
+    return name
 
 
 def _role_label(kind):
