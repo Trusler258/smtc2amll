@@ -152,7 +152,14 @@ def _lyric_worker(state, gen, artist, title, duration_s):
 
     with state.lock:
         player = getattr(state, "player", "") or ""
-    lyr.fetch_lyrics_race(artist, title, duration_s, accept, on_doc, on_done, player=player)
+    kg_hash = ""
+    if lyr._is_kugou_player(player):
+        kg_hash, kg_dur = lyr.kg_queue_info(artist, title)
+        if not duration_s and kg_dur:
+            # 酷狗探针首帧还没到位时 SMTC 时长是 0：用队列里的真实时长，避免 hash 候选被选错版本
+            duration_s = kg_dur
+    lyr.fetch_lyrics_race(artist, title, duration_s, accept, on_doc, on_done,
+                          player=player, kg_hash=kg_hash)
 
 
 def _adjust_offset(state, delta):

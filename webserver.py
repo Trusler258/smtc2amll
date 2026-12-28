@@ -604,10 +604,15 @@ class _Handler(BaseHTTPRequestHandler):
                     self.state.lyric_ready_perf = supertimer()
                 self.state.wake()
 
+            kg_hash = ""
+            if lyrics._is_kugou_player(player):
+                kg_hash, kg_dur = lyrics.kg_queue_info(artist, title)
+                if not dur_s and kg_dur:
+                    dur_s = kg_dur
             lyrics.fetch_lyrics_race(
                 artist, title, dur_s,
                 lambda: self.state.gen == gen, on_doc, None, ignore_cache=True,
-                player=player)
+                player=player, kg_hash=kg_hash)
 
         threading.Thread(target=worker, name=f"lyrics-reset-{gen}", daemon=True).start()
         return self._json({"ok": True})

@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 21   # 21: 不再丢弃以「/『开头的歌词行（初音ミクの消失缺 7 行）
+CACHE_VERSION = 23   # 23: 酷狗播放时按队列曲目 hash 取 KRC（避免同名不同版本歌词串台）
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -2079,8 +2079,24 @@ def import_lyric(artist, title, text, filename=""):
 
 
 # ── 并发竞速入口 ──────────────────────────────────────────────────────
+def kg_queue_info(artist, title):
+    """酷狗播放时取「正在播这首」的 (hash, duration_s)（kugou_queue 只读 kgservice 的 temp_playlist）。
+    酷狗自己的歌词按这个 hash 拉，和酷狗窗口显示的是同一版本（同名不同版/纯音乐不会串）。
+    拿不到返回 ("", 0.0)，调用方回退到按歌名搜索。"""
+    try:
+        import kugou_queue
+        q = kugou_queue.read_queue(("%s - %s" % (artist or "", title or "")).strip(" -"), limit=1)
+        i = q.get("current_index")
+        if q.get("ok") and i is not None:
+            it = q["items"][i] or {}
+            return str(it.get("hash") or ""), float(it.get("duration") or 0.0)
+    except Exception:
+        pass
+    return "", 0.0
+
+
 def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=None,
-                      ignore_cache=False, player=""):
+                      ignore_cache=False, player="", kg_hash=""):
     """并发跑多源；每个更优结果立即回调 on_doc(doc, is_upgrade)。
 
     should_accept() -> bool  是否仍是当前曲目（切歌后旧请求直接丢弃）
@@ -2148,7 +2164,15 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
                 on_done(True)
             return
 
-    sources = (_qq_fetch, _netease_fetch, _kg_fetch, _kw_fetch, _mg_fetch, _lrclib_fetch)
+    def _kg_source(a, t, d):
+        # 酷狗播放时已有队列曲目 hash：直接按 hash 取酷狗自己的歌词（与酷狗窗口显示同版本）
+        if kg_hash:
+            doc = _kg_by_hash(kg_hash, a, t, None, d)
+            if doc and doc.get("lines"):
+                return doc
+        return _kg_fetch(a, t, d)
+
+    sources = (_qq_fetch, _netease_fetch, _kg_source, _kw_fetch, _mg_fetch, _lrclib_fetch)
     q = queue.Queue()
 
     def worker(fn):
