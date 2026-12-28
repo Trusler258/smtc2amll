@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 19   # 19: 修复 KRC 词时间按行首绝对偏移解析（女：/男：零时长前缀不再把整句顶后几秒）
+CACHE_VERSION = 20   # 20: 扩展制作信息（署名）行过滤，旧缓存作废重拉
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -89,7 +89,14 @@ _CREDIT_ROLES = (
     "统筹", "演唱", "原唱", "策划", "音乐", "配唱", "封面", "艺人", "推广",
     "总统筹", "总监", "总策划", "总制作", "经纪", "营销", "鸣谢", "特别", "OP", "SP",
     "Lyrics", "Composed", "Produced", "Arranged", "Written", "Music by", "Mixed",
-    "Mastered", "Recorded", "Vocals", "Backing")
+    "Mastered", "Recorded", "Vocals", "Backing",
+    # 酷狗 KRC 等平台常见的更细署名（如「歌词创意：林树」「项目统筹：黄才娟」「键盘 Keyboard：…」）
+    "歌词", "创意", "键盘", "钢琴", "打击乐", "音频编辑", "编辑", "后期", "器乐",
+    "人声", "设计", "插画", "摄影", "翻译", "校对", "文案", "导演", "宣发", "运营",
+    "顾问", "指导", "协力", "项目", "版权",
+    "Keyboard", "Piano", "Drum", "Bass", "Vocal", "Editor", "Engineer",
+    "Studio", "Creative", "Design", "Art", "Producer", "Mixing", "Mastering",
+    "Arranger", "Composer", "Lyricist", "A&R", "Director")
 
 
 def _norm(s):
@@ -136,8 +143,18 @@ def _http_raw(url, timeout=4.0, headers=None):
 
 
 def _is_credit(t):
-    # 「词Lyricist：周仁」「编曲 Arranger：筱明」「作词 : 毛川/李赤」这类制作信息行
-    return len(t) <= 160 and ("：" in t or ":" in t) and t.startswith(_CREDIT_ROLES)
+    """制作信息行：`角色[英文]：人名`。逗号前的角色串（≤24 字）里含词表任一角色词即可，
+    不再要求角色词正好在行首——覆盖「词Lyricist：周仁」「编曲 Arranger：筱明」以及
+    「歌词创意：林树」「项目统筹：黄才娟」「键盘 Keyboard：张浩然Kenor」这类署名行。"""
+    if len(t) > 160 or ("：" not in t and ":" not in t):
+        return False
+    if t.startswith(_CREDIT_ROLES):
+        return True
+    head = re.split(r"[：:]", t, 1)[0].strip()
+    if not head or len(head) > 24:
+        return False
+    low = head.lower()
+    return any(r.lower() in low for r in _CREDIT_ROLES)
 
 
 def _is_junk(t, n_title="", n_artist=""):
