@@ -3,6 +3,7 @@ import datetime
 import os
 import re
 import threading
+import time
 
 from winrt.windows.media.control import (
     GlobalSystemMediaTransportControlsSessionManager as SessionManager,
@@ -12,6 +13,7 @@ from winrt.windows.storage.streams import DataReader
 from supertimer import supertimer
 import cover
 import logbus
+import kugou_probe
 
 PLAYBACK_PLAYING = 4
 DEADZONE_MS = 65.0      # 旧阈值（保留兼容，不再用于停止校准）
@@ -162,6 +164,15 @@ def player_name(app_id):
     return raw.split("!")[-1][:24]
 
 
+def _is_kugou_session(sess):
+    """当前会话是不是酷狗音乐（酷狗 SMTC 位置/总时长恒为 0，需要探针覆盖）。"""
+    try:
+        app = (sess.source_app_user_model_id or "").lower()
+    except Exception:
+        app = ""
+    return ("kugou" in app) or ("kgmusic" in app) or ("kglow" in app)
+
+
 class SmtcSource:
     def __init__(self, state, on_track_change=None):
         self.state = state
@@ -176,6 +187,7 @@ class SmtcSource:
         self._mgr_listeners = 0
         self._read_lock = None
         self._last_key = None
+        self._track_change_wall = 0.0   # 最近一次切歌确认的墙钟时刻（过滤酷狗探针上一首残留快照）
         self._thread = threading.Thread(
             target=self._thread_main, name="smtc", daemon=True)
         self.state.control = self.control
@@ -200,8 +212,20 @@ class SmtcSource:
                 return bool(await sess.try_toggle_play_pause_async())
             if action == "seek" and ms is not None:
                 target = max(0.0, float(ms))
-                ok = bool(await sess.try_change_playback_position_async(
-                    int(target * 10000)))
+                ok = False
+                # 酷狗：不响应 SMTC 的 seek（TryChangePlaybackPositionAsync 无效），
+                # 改由 UIA 探针向酷狗窗口投递鼠标消息点击进度条（无感：不动真实光标/不抢焦点；探针线程内执行）
+                if _is_kugou_session(sess):
+                    try:
+                        ok = bool(await asyncio.to_thread(kugou_probe.seek_ms, target))
+                    except Exception:
+                        ok = False
+                if not ok:
+                    try:
+                        ok = bool(await sess.try_change_playback_position_async(
+                            int(target * 10000)))
+                    except Exception:
+                        ok = False
                 if ok:
                     with self.state.lock:
                         st = self.state
@@ -309,6 +333,12 @@ class SmtcSource:
         except Exception:
             self.state.player = "未知播放器"
         self.state.wake()
+        # 酷狗：启动 UI Automation 真实进度探针（幂等；没装 uiautomation 时线程自行静默失能）
+        try:
+            if _is_kugou_session(sess):
+                kugou_probe.ensure_started()
+        except Exception:
+            pass
 
         try:
             def on_props(*_a):
@@ -375,6 +405,19 @@ class SmtcSource:
         title = (mp.title or "").strip()
         artist = (mp.artist or "").strip()
         album = (mp.album_title or "").strip()
+        # 酷狗 SMTC 的 artist 有时为空（如「琵琶曲 (DJ筱轩版)」没有歌手串）、标题也可能滞后：
+        # 用酷狗窗口标题「歌手 - 歌名 - 酷狗音乐」补齐缺失的歌手 / 无效标题（标题有效时不动）
+        if _is_kugou_session(sess) and (not artist or not valid_track_title(title)):
+            try:
+                k_artist, k_title = kugou_probe.title_song()
+            except Exception:
+                k_artist, k_title = "", ""
+            if not artist and k_artist:
+                artist = k_artist
+            if not valid_track_title(title) and valid_track_title(k_title):
+                title = k_title
+                if not artist and k_artist:
+                    artist = k_artist
         if not valid_track_title(title):
             # Electron/QQNT 等页面标题（app://…/renderer/index.html…）不是歌名：
             # 先看有没有其他正在播放的有效会话（如 Spotify），再尝试读播放器窗口标题；
@@ -426,6 +469,8 @@ class SmtcSource:
                 st.event_perf = event_t or 0.0
                 st.detect_perf = 0.0
                 st.first_render_perf = 0.0
+                st.live_bias = None
+                st.latch_hold = False
 
         if changed:
             self._last_key = None
@@ -442,6 +487,13 @@ class SmtcSource:
                         self.state.cover_mime = cached[1]
                         self.state.cover_ver += 1
 
+        if changed:
+            self._track_change_wall = time.time()
+            try:
+                if _is_kugou_session(sess):
+                    kugou_probe.request_refresh()   # 让探针尽快采到新歌真实位置
+            except Exception:
+                pass
         self._apply_position(force=changed)
 
         if changed:
@@ -458,7 +510,11 @@ class SmtcSource:
                     self.on_track_change(gen, artist, title, dur_s)
                 except Exception:
                     pass
-            asyncio.create_task(self._grab_cover(mp, gen, artist, title))
+            # 酷狗 SMTC 的 thumbnail 会滞后一首（切歌瞬间拿到的还是上一首封面：第一首没有、
+            # 第二首显示第一首的、第三首显示第二首的）→ 酷狗不走 SMTC 缩略图，统一交给
+            # on_track_change 的封面兜底按 歌名/歌手 从酷狗专辑/QQ/网易云/iTunes 重新取
+            if not _is_kugou_session(sess):
+                asyncio.create_task(self._grab_cover(mp, gen, artist, title))
 
     async def _switch_to_playing_valid(self):
         try:
@@ -496,6 +552,8 @@ class SmtcSource:
                 st.anchored = False
                 st.playing = False
                 st.duration_ms = 0.0
+                st.live_bias = None
+                st.latch_hold = False
                 st.lyric_gen = -1
                 st.lyric_status = "none"
                 st.lyric_doc = None
@@ -591,6 +649,41 @@ class SmtcSource:
             except Exception:
                 pass
 
+        # ── 酷狗适配（移植自 pc_status_reporter/kugou.py）──
+        # 酷狗 SMTC 的 Position / EndTime 恒为 0（只有标题/歌手/封面/播放状态准），单靠本机外推
+        # 时钟时暂停→恢复会把锚点拉回 0（歌词跳回开头并与真实进度脱节），拖进度/播到一半启动
+        # 也拿不到真实位置。这里用 UI Automation 探针读到的进度条 RangeValue 覆盖：
+        #   · 探针快照带采样时刻 kp_ts，按年龄外推到此刻（播放中 live = pos + age；暂停 live = pos）；
+        #   · 总时长用探针真实值补上（修 SMTC 0:00）；
+        #   · 切歌后 2.5s 内只认换歌之后采到的样本（过滤上一首残留读数）；
+        #   · 探针不可用/未装 uiautomation → 保持原值，由 _apply_position 的「无时间线」模式兜底。
+        if _is_kugou_session(sess):
+            try:
+                kugou_probe.ensure_started()
+                snap = kugou_probe.read_ex()
+            except Exception:
+                snap = None
+            if snap is not None:
+                kp_pos, kp_dur, kp_ts = snap
+                now_wall = time.time()
+                kp_age = now_wall - kp_ts
+                chg = self._track_change_wall
+                stale = (chg > 0.0 and kp_ts < chg - 0.05 and (now_wall - chg) < 2.5)
+                if 0.0 <= kp_age <= 5.0 and not stale:
+                    raw = float(kp_pos)
+                    if playing:
+                        live = raw + kp_age * 1000.0 * rate
+                        age_ok = True
+                    else:
+                        live = raw
+                        age_ok = False
+                    if kp_dur > 0:
+                        dur_ms = float(kp_dur)
+                        if playing:
+                            live = min(live, dur_ms)
+                    else:
+                        dur_ms = 0.0
+
         return live, raw, dur_ms, playing, rate, t, age_ok, round(raw, 1)
 
     def _set_anchor(self, st, pos, t):
@@ -608,8 +701,12 @@ class SmtcSource:
                         live, raw, t, pred, fresh):
         resumed = playing and not was_playing
 
-        if resumed or not playing:
+        if not playing:
             pos = raw
+        elif resumed:
+            # 恢复地板（移植自 pc_status_reporter v7.42）：暂停期本地时钟冻结在 pred；
+            # 恢复瞬间部分播放器 SMTC/探针可能瞬时给 0 或旧值，位置只允许前进/原地，不允许倒退
+            pos = raw if raw >= pred else pred
         else:
             pos = live
 
@@ -659,6 +756,80 @@ class SmtcSource:
 
         return wake, msg
 
+    def _apply_no_timeline(self, st, t, playing, was_playing, live,
+                           age_ok, fresh, force):
+        """无时间线播放器（酷狗 SMTC 的 position / 总时长恒为 0，且探针不可用）的保底模式。
+
+        这类播放器的 SMTC 只有 last_updated_time 在走：playing 时 live(=0+age) 等于
+        「距上次播放/拖动/恢复过了多久」。原项目 pc_status_reporter 的做法是：
+          · 暂停→恢复时取 max(SMTC, 冻结的本地位置) 作为恢复地板，绝不让恢复瞬间的 0 把进度拽回开头；
+          · SMTC 位置恒 0/卡死时视为不可信，进度完全由本地 perf 时钟积分驱动。
+        这里等价实现：暂停冻结在当前外推位置 pred；恢复从冻结位置继续并把 player 时钟
+        相对本地外推的固定偏移锁存起来（live 与 pred 同速，差值恒定就不重锚）；
+        只有差值突变 >1.2s（用户拖回开头 live 重新从 0 计时，或时间线恢复可信）才按 live 重锚。
+        """
+        pred = st.eff_ms(t) if st.anchored else 0.0
+        if not st.anchored or force:
+            pos = live if (playing and age_ok) else 0.0
+            st.anchored = True
+            self._set_anchor(st, pos, t)
+            st.live_bias = None
+            st.latch_hold = False
+            return True, ""
+        if playing != was_playing:
+            if not playing:
+                # 暂停：冻结在当前外推位置（不采信 raw=0）
+                self._set_anchor(st, pred, t)
+                st.live_bias = None
+                st.latch_hold = False
+                return True, (f"[sync] gen={st.gen} 重锚 pause(无时间线) "
+                              f"保持pos={pred:.0f}ms fresh={fresh} age_ok={age_ok}")
+            # 恢复：从冻结位置继续；player 时钟会从 0 重新计时 → 锁存偏移
+            self._set_anchor(st, pred, t)
+            if age_ok:
+                st.live_bias = live - pred
+                st.latch_hold = False
+            else:
+                st.live_bias = None
+                st.latch_hold = True
+            return True, (f"[sync] gen={st.gen} 重锚 resume(无时间线) "
+                          f"保持pos={pred:.0f}ms age_ok={age_ok}")
+        if not playing:
+            # 暂停中：SMTC 位置恒 0/冻结，不采信；保持冻结位置
+            st.sync_diff_ms = 0.0
+            return False, ""
+        if st.latch_hold:
+            if not age_ok:
+                st.sync_diff_ms = 0.0
+                return False, ""
+            # 恢复后第一个可信样本：只记偏移基线，不重锚（此时 live 可能还是从 0 起算）
+            st.live_bias = live - pred
+            st.latch_hold = False
+            st.sync_diff_ms = 0.0
+            return False, ""
+        if not age_ok:
+            st.sync_diff_ms = 0.0
+            return False, ""
+        diff = live - pred
+        if st.live_bias is not None:
+            if abs(diff - st.live_bias) <= 1200.0:
+                st.sync_diff_ms = diff - st.live_bias
+                return False, ""
+            st.live_bias = None   # 差值变了：真 seek（如拖回开头）或时间线恢复，按 live 重锚
+        if abs(diff) > SEEK_MS:
+            self._set_anchor(st, live, t)
+            return True, (f"[sync] gen={st.gen} 重锚 seek(无时间线) "
+                          f"delta={diff:+.0f}ms fresh={fresh}")
+        if abs(diff) > SOFT_MIN_MS:
+            step = max(-MAX_SLEW_MS, min(MAX_SLEW_MS, diff * 0.1))
+            st.anchor_pos_ms = pred + step
+            st.anchor_perf = t
+            st.sync_diff_ms = diff - step
+            return True, (f"[sync] gen={st.gen} 平滑校准(无时间线) "
+                          f"delta={diff:+.0f}ms step={step:+.1f}ms fresh={fresh} age_ok={age_ok}")
+        st.sync_diff_ms = diff
+        return False, ""
+
     def _apply_position(self, force=False):
         sess = self._session
         if sess is None:
@@ -669,6 +840,8 @@ class SmtcSource:
             return
 
         live, raw, dur_ms, playing, rate, t, age_ok, key = sample
+        # 无时间线播放器（酷狗且探针不可用）：SMTC 位置/总时长恒为 0
+        notl = (dur_ms <= 0.0 and raw <= 1.0)
 
         wake = False
         msg = ""
@@ -681,14 +854,23 @@ class SmtcSource:
             fresh = self._last_key != key
             was_playing = st.playing
 
-            if not st.anchored or force:
+            if notl:
+                wake, msg = self._apply_no_timeline(
+                    st, t, playing, was_playing, live, age_ok, fresh, force)
+            elif not st.anchored or force:
+                st.live_bias = None
+                st.latch_hold = False
                 wake = self._anchor_init(st, playing, age_ok, live, raw, t)
             elif playing != was_playing or abs(rate - st.rate) > 0.02:
+                st.live_bias = None
+                st.latch_hold = False
                 pred = st.eff_ms(t)
                 wake, msg = self._reanchor_state(
                     st, playing, was_playing, age_ok,
                     live, raw, t, pred, fresh)
             else:
+                st.live_bias = None
+                st.latch_hold = False
                 pred = st.eff_ms(t)
                 wake, msg = self._reanchor_drift(
                     st, playing, age_ok, live, raw,

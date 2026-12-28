@@ -564,7 +564,7 @@ function refreshTrackLanguage() {
     return;
   }
   ui.title.textContent = data.title;
-  ui.artist.textContent = data.artist || waitingArtist;
+  ui.artist.textContent = data.artist || "";
   ui.album.textContent = data.album || "";
   const hasLines = Array.isArray(data.lines) && data.lines.length > 0;
   if (!hasLines) {
@@ -1555,9 +1555,10 @@ function applyFull(data) {
   clock.loaded = true;
 
   if (trackChanged) {
-    document.title = data.title ? `${data.title} — ${data.artist}` : "smtc2amll";
+    document.title = data.title ? (data.artist ? `${data.title} — ${data.artist}` : data.title) : "smtc2amll";
     ui.title.textContent = data.title || t("等待播放");
-    ui.artist.textContent = data.artist || t("在 Spotify 等播放器中播放音乐");
+    // 有歌名但没歌手（部分播放器 SMTC 不给 artist）：留空，不显示「在 Spotify 等播放器中播放音乐」占位
+    ui.artist.textContent = data.artist || (data.title ? "" : t("在 Spotify 等播放器中播放音乐"));
     ui.album.textContent = data.album || "";
     fitTrackText();
     applyPalette(data.title, data.artist);

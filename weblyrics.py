@@ -18,6 +18,48 @@ _SIGN_NAME_RE = re.compile(
 )
 _ROLE_LABELS = {"male": "男", "female": "女", "chorus": "合唱"}
 
+# 行首「署名：」前缀（同一行继续写歌词，如「凯：一个一个梦飞出了天窗」）：
+# 群像/组合歌里常见的成员昵称（凯 / 源 / 玺 / 王俊凯 …），既不是角色词也不是歌手串里的别名。
+# 只有整首歌词里出现 ≥2 个不同署名时才认定为「分人标签」，避免把「我说：…」这类普通歌词误判。
+_INLINE_LABEL_RE = re.compile(
+    r"^\s*([^\s:：,，。.!！?？;；、/&()（）\[\]【】]{1,8})\s*[:：]\s*")
+_LABEL_STOP_CHARS = set("我你他她它咱俺这那谁")
+_LABEL_STOP_WORDS = {"旁白", "独白", "念白", "合", "合唱", "全体", "男", "女",
+                     "男声", "女声", "歌词", "翻译", "注", "ps", "os", "bgm"}
+_LABEL_VERB_ENDINGS = ("说", "道", "问", "答", "喊", "叫", "唱", "讲", "想")
+
+
+def _inline_labels(doc_lines):
+    """扫描整首歌词的行首「X：」前缀，返回可视为分人署名的 token 集合。"""
+    counts = {}
+    for ln in doc_lines or []:
+        if not isinstance(ln, dict) or ln.get("bg"):
+            continue
+        plain = (ln.get("text") or "").strip()
+        if not plain:
+            plain = "".join((u.get("text") or "") for u in (ln.get("units") or [])).strip()
+        if not plain:
+            continue
+        m = _INLINE_LABEL_RE.match(plain)
+        if not m:
+            continue
+        tok = m.group(1).strip()
+        low = tok.lower()
+        if not tok or len(tok) > 8:
+            continue
+        if low in _ROLE_MAP or low in _LABEL_STOP_WORDS or tok in _LABEL_STOP_WORDS:
+            continue
+        if any(ch in _LABEL_STOP_CHARS for ch in tok):
+            continue
+        if tok.endswith(_LABEL_VERB_ENDINGS):
+            continue
+        if all(ch.isdigit() for ch in tok):
+            continue
+        counts[tok] = counts.get(tok, 0) + 1
+    if len(counts) < 2:
+        return set()
+    return set(counts)
+
 
 def _signature_name(plain):
     """纯署名行返回歌手名（去掉冒号），否则 None。"""
@@ -236,6 +278,8 @@ def build_amll_lines(doc, artist_hint=""):
     if not doc:
         return []
     artist_parts = _artist_parts(artist_hint)
+    doc_lines = doc.get("lines") or []
+    inline_labels = _inline_labels(doc_lines)
     raw = []
     current_role = None
     current_label = None
@@ -286,6 +330,20 @@ def build_amll_lines(doc, artist_hint=""):
                     seen_roles.add(key)
                     role_order.append(key)
                 continue
+            if inline_labels:
+                # 行首「成员名：正文」：剥掉前缀作为分人标签（小字幕 + 对唱角色），正文照常显示
+                m = _INLINE_LABEL_RE.match(plain)
+                if m and m.group(1).strip() in inline_labels:
+                    tok = m.group(1).strip()
+                    words = _trim_words(words, m.end())
+                    key = "name:" + tok
+                    if tok != current_label:
+                        current_label = tok
+                        label_pending = True
+                    current_role = key
+                    if key not in seen_roles:
+                        seen_roles.add(key)
+                        role_order.append(key)
         words = _clean_words(words)
         if not words:
             continue

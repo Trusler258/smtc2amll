@@ -67,6 +67,13 @@ def _cover_worker(state, gen, artist, title, duration_s):
     t0 = supertimer()
     res = cover.find_cover(artist, title, duration_s, player=player)
     if not res:
+        # 网络抖动/接口超时：隔一会儿再试一次（仍先检查曲目没换、封面仍为空）
+        time.sleep(1.5)
+        with state.lock:
+            if state.gen != gen or state.cover:
+                return
+        res = cover.find_cover(artist, title, duration_s, player=player)
+    if not res:
         return
     data, mime, src = res
     with state.lock:
@@ -143,7 +150,9 @@ def _lyric_worker(state, gen, artist, title, duration_s):
         _log_line(f"[lyric] gen={gen} 全部源未命中 耗时={(now - t0) * 1000.0:.0f}ms "
                   f"切歌确认→放弃={delay_ms:.0f}ms | {tag}")
 
-    lyr.fetch_lyrics_race(artist, title, duration_s, accept, on_doc, on_done)
+    with state.lock:
+        player = getattr(state, "player", "") or ""
+    lyr.fetch_lyrics_race(artist, title, duration_s, accept, on_doc, on_done, player=player)
 
 
 def _adjust_offset(state, delta):

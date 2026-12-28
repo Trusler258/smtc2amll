@@ -33,6 +33,10 @@ class AppState:
         self.anchor_pos_ms = 0.0
         self.anchor_perf = 0.0
         self.sync_diff_ms = 0.0       # 最近一次 SMTC 采样 − 本地推算（负=本地超前）
+        # 无时间线播放器（酷狗 SMTC 位置/时长恒为 0）恢复后的偏移锁存：
+        # live_bias = player 时钟(live) − 本地外推(pred) 的固定偏移；latch_hold = 等首个可信样本建基线
+        self.live_bias = None
+        self.latch_hold = False
         # 歌词
         self.lyric_gen = -1
         self.lyric_status = "none"   # none | loading | ready | miss
@@ -115,6 +119,8 @@ class AppState:
             self.anchored = False
             self.anchor_perf = 0.0
             self.anchor_pos_ms = 0.0
+            self.live_bias = None
+            self.latch_hold = False
             self.duration_ms = 0.0
             self.lyric_status = "none"
             self.lyric_doc = None

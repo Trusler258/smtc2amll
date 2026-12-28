@@ -578,6 +578,7 @@ class _Handler(BaseHTTPRequestHandler):
             artist = snap.get("artist") or ""
             title = snap.get("title") or ""
             dur_s = float(snap.get("duration_ms") or 0.0) / 1000.0
+            player = snap.get("player") or ""
             if not title:
                 return self._json({"ok": False, "error": "当前没有播放歌曲"})
             try:
@@ -605,7 +606,8 @@ class _Handler(BaseHTTPRequestHandler):
 
             lyrics.fetch_lyrics_race(
                 artist, title, dur_s,
-                lambda: self.state.gen == gen, on_doc, None, ignore_cache=True)
+                lambda: self.state.gen == gen, on_doc, None, ignore_cache=True,
+                player=player)
 
         threading.Thread(target=worker, name=f"lyrics-reset-{gen}", daemon=True).start()
         return self._json({"ok": True})

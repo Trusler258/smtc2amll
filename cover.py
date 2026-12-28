@@ -252,14 +252,51 @@ def _itunes_cover(artist, title, duration_s):
     return None
 
 
+# ── 源 4：酷狗音乐（专辑封面 imgurl 模板）────────────────────────────
+def _kg_cover(artist, title, duration_s):
+    """酷狗搜索拿 album_id → 专辑信息拿 imgurl 模板（{size} 替换为 480）→ 下载。
+    酷狗 SMTC 不给封面（或封面读不到）时，用酷狗自己的接口兜底（歌词也是从这套接口来的）。"""
+    items = L._kg_search_items(artist, title, duration_s)
+    if not items:
+        return None
+    it = L._pick_best(items, artist, title, duration_s)
+    if not isinstance(it, dict):
+        return None
+    album_id = str(it.get("album_id") or "").strip()
+    if not album_id:
+        return None
+    try:
+        j = L._http_json("http://mobilecdn.kugou.com/api/v3/album/info?albumid="
+                         + urllib.parse.quote(album_id), timeout=5.0)
+    except Exception:
+        j = None
+    data = (j or {}).get("data") if isinstance(j, dict) else None
+    img = str((data or {}).get("imgurl") or "").strip() if isinstance(data, dict) else ""
+    if not img:
+        return None
+    urls = []
+    for size in (480, 240, ""):
+        u = img.replace("{size}", str(size)) if "{size}" in img else img
+        if u not in urls:
+            urls.append(u)
+    for u in urls:
+        got = _download(u, referer="https://www.kugou.com/", timeout=6.0)
+        if got:
+            return got + ("酷狗音乐",)
+    return None
+
+
 def find_cover(artist, title, duration_s=0.0, timeout=6.5, player=""):
     """并发查询各平台封面，先到先得；结果写入 LRC_temp/Covers/<播放器>/ 缓存。"""
     if not (artist or title):
         return None
-    cached = load_cache(artist, title)
+    cached = load_cache(artist, title, player)
     if cached:
         return cached
-    sources = (_qq_cover, _ne_cover, _itunes_cover)
+    if str(player or "") == "酷狗音乐":
+        sources = (_kg_cover, _qq_cover, _ne_cover, _itunes_cover)
+    else:
+        sources = (_qq_cover, _ne_cover, _kg_cover, _itunes_cover)
     results = queue.Queue()
 
     def run(fn):
