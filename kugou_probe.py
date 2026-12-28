@@ -254,7 +254,7 @@ def title_song():
         return "", ""
     try:
         t = raw.replace("酷狗音乐", "").replace("KuGou", "").replace("kuGou", "")
-        t = t.strip(" \u2014\u2502|\u00b7\uff1a://uff0d//t//r//n")
+        t = t.strip(" \u2014\u2502|\u00b7\uff1a:\uff0d\t\r\n")
         t = (t.replace("\uff0d", " - ").replace("\u2014", " - ")
              .replace("\u2502", " - ").replace("|", " - "))
         parts = [p.strip(" \uff0d-\u2014\u2502|") for p in t.split(" - ")]
