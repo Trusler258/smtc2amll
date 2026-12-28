@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#070709" />
     <title>smtc2amll</title>
-    <script type="module" crossorigin src="./assets/index-DWVt2bXv.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Db92rnFN.css">
+    <script type="module" crossorigin src="./assets/index-DhJg8Sx_.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D7N5Y3vw.css">
   </head>
   <body>
     <div id="app">
@@ -28,6 +28,12 @@
             </span>
             <span id="sourceBadge" class="meta-chip">待机</span>
             <span id="offsetBadge" class="meta-chip" title="相对来源基础提前量的微调（+0ms 为默认基准，实际计时仍含来源基础量：普通 100 / 酷狗 180 / AMLL 50ms）">偏移 +0ms</span>
+            <button id="kugouQueueBtn" class="meta-btn" type="button" title="酷狗歌单：直接选歌" style="display:none">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h12M4 11h12M4 16h8M18 9v9m0 0a2 2 0 1 0 2-2h-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              歌单
+            </button>
             <button id="amllSettingsBtn" class="meta-btn" type="button" title="WebUI 设置（歌词、特效、性能与配置备份）">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
@@ -581,6 +587,22 @@
         </div>
       </div>
     </div>
+
+      <aside id="kugouQueuePanel" class="kg-queue-panel hidden" aria-label="酷狗歌单">
+        <div id="kgQueueHead" class="kg-queue-head drag-handle">
+          <div class="kg-queue-titles">
+            <div class="kg-queue-title">歌单</div>
+            <div id="kgQueueSub" class="kg-queue-sub">我喜欢</div>
+          </div>
+          <button id="kgQueueClose" class="modal-close" type="button" aria-label="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+        <div class="kg-queue-search">
+          <input id="kgQueueSearch" type="search" placeholder="搜索歌名 / 歌手" autocomplete="off" />
+        </div>
+        <div id="kgQueueList" class="kg-queue-list"></div>
+      </aside>
 
   </body>
 </html>

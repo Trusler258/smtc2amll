@@ -9,3 +9,5 @@ winrt-Windows.Storage.Streams
 # 可选：酷狗音乐 SMTC 进度/总时长恒为 0，装了它才能读酷狗真实进度（不装则退回本地时钟兜底）
 uiautomation>=1.0
 pywin32
+# 可选：酷狗歌单直选（以 --remote_debug_port=9225 启动酷狗后，通过内部网页桥切歌）
+websocket-client

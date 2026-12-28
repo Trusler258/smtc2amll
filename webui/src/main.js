@@ -49,6 +49,13 @@ const ui = {
   pickImport: $("pickImport"),
   pickImportFile: $("pickImportFile"),
   pickHint: $("pickHint"),
+  kugouBtn: $("kugouQueueBtn"),
+  kugouPanel: $("kugouQueuePanel"),
+  kgQueueHead: $("kgQueueHead"),
+  kgQueueClose: $("kgQueueClose"),
+  kgQueueSearch: $("kgQueueSearch"),
+  kgQueueList: $("kgQueueList"),
+  kgQueueSub: $("kgQueueSub"),
   amllBtn: $("amllSettingsBtn"),
   amllModal: $("amllModal"),
   amllClose: $("amllClose"),
@@ -806,7 +813,7 @@ function startHoldExit(evt) {
   if (evt.pointerType === "mouse") return;
   if (evt.isPrimary === false) return;
   if (holdExitTimer) return; // 已有手指在计时，忽略第二根手指
-  if (!ui.amllModal.classList.contains("hidden") || !ui.pickModal.classList.contains("hidden")) return;
+  if (!ui.amllModal.classList.contains("hidden") || !ui.pickModal.classList.contains("hidden") || !ui.kugouPanel.classList.contains("hidden")) return;
   const target = evt.target;
   if (
     target && target.closest &&
@@ -952,6 +959,150 @@ function closeSettings() {
   ui.amllModal.classList.add("hidden");
 }
 
+/* ── 可拖动弹窗（WebUI 设置 / 选择歌词 / 酷狗歌单） ───────────────── */
+function makeDraggable(box, handle) {
+  if (!box || !handle || box.dataset.dragReady) return;
+  box.dataset.dragReady = "1";
+  let sx = 0, sy = 0, ox = 0, oy = 0, active = false, pid = null;
+  const apply = () => { box.style.translate = `${ox}px ${oy}px`; };
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.target.closest && e.target.closest("button, input, a, select")) return;
+    active = true; pid = e.pointerId;
+    sx = e.clientX; sy = e.clientY;
+    ox = Number(box.dataset.dx || 0); oy = Number(box.dataset.dy || 0);
+    handle.classList.add("dragging");
+    try { handle.setPointerCapture(pid); } catch { /* ignore */ }
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!active || e.pointerId !== pid) return;
+    const maxX = Math.max(40, window.innerWidth - 140);
+    const maxY = Math.max(40, window.innerHeight - 90);
+    ox = Math.max(-maxX, Math.min(maxX, ox + e.clientX - sx));
+    oy = Math.max(-maxY, Math.min(maxY, oy + e.clientY - sy));
+    sx = e.clientX; sy = e.clientY;
+    box.dataset.dx = String(ox); box.dataset.dy = String(oy);
+    apply();
+  });
+  const finish = (e) => {
+    if (!active || (e && e.pointerId !== pid)) return;
+    active = false;
+    handle.classList.remove("dragging");
+    try { handle.releasePointerCapture(pid); } catch { /* ignore */ }
+  };
+  handle.addEventListener("pointerup", finish);
+  handle.addEventListener("pointercancel", finish);
+}
+
+/* ── 酷狗歌单侧边浮动窗口：读取 / 选歌 ─────────────────────────────── */
+let kgQueueData = null;
+let kgQueueLoading = false;
+
+function openKugouPanel() {
+  if (!ui.kugouPanel) return;
+  if (!ui.amllModal.classList.contains("hidden")) closeSettings();
+  if (!ui.pickModal.classList.contains("hidden")) closePicker();
+  ui.kugouPanel.classList.remove("hidden");
+  loadKugouQueue();
+}
+
+function closeKugouPanel() {
+  if (ui.kugouPanel) ui.kugouPanel.classList.add("hidden");
+}
+
+async function loadKugouQueue() {
+  if (kgQueueLoading || !ui.kgQueueList) return;
+  kgQueueLoading = true;
+  ui.kgQueueList.innerHTML = '<div class="kg-queue-empty">加载歌单中…</div>';
+  try {
+    const res = await fetch("/api/kugou/queue");
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    kgQueueData = data;
+    ui.kgQueueSub.textContent = `${data.name || "我喜欢"} · ${data.total} 首`;
+    renderKugouRows();
+  } catch (err) {
+    kgQueueData = null;
+    ui.kgQueueList.innerHTML = "";
+    const div = document.createElement("div");
+    div.className = "kg-queue-empty";
+    div.textContent = "歌单读取失败：" + (err && err.message ? err.message : "");
+    ui.kgQueueList.appendChild(div);
+  } finally {
+    kgQueueLoading = false;
+  }
+}
+
+function renderKugouRows() {
+  if (!kgQueueData || !ui.kgQueueList) return;
+  const q = (ui.kgQueueSearch.value || "").trim().toLowerCase();
+  const items = kgQueueData.items || [];
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+  const cur = kgQueueData.current_index;
+  for (const it of items) {
+    const hay = ((it.name || "") + " " + (it.artist || "") + " " + (it.title || "")).toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    shown++;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "kg-queue-item" + (it.index === cur ? " current" : "");
+    btn.title = it.name || it.title || "";
+    const num = document.createElement("span");
+    num.className = "kg-queue-num";
+    num.textContent = String(it.index + 1);
+    const text = document.createElement("span");
+    text.className = "kg-queue-text";
+    const nm = document.createElement("div");
+    nm.className = "kg-queue-name";
+    nm.textContent = it.title || it.name || "";
+    const ar = document.createElement("div");
+    ar.className = "kg-queue-artist";
+    ar.textContent = it.artist || "";
+    text.append(nm, ar);
+    const dur = document.createElement("span");
+    dur.className = "kg-queue-dur";
+    dur.textContent = fmtTime(it.duration_ms || 0);
+    btn.append(num, text, dur);
+    btn.addEventListener("click", () => playKugouIndex(it.index, it.name || it.title || ""));
+    frag.appendChild(btn);
+  }
+  ui.kgQueueList.innerHTML = "";
+  if (!shown) {
+    const empty = document.createElement("div");
+    empty.className = "kg-queue-empty";
+    empty.textContent = q ? "没有匹配的歌曲" : "歌单为空";
+    ui.kgQueueList.appendChild(empty);
+  } else {
+    ui.kgQueueList.appendChild(frag);
+  }
+}
+
+async function playKugouIndex(index, label) {
+  try {
+    toast(`正在切到 ${label || "歌曲"}…`, 1600);
+    const res = await fetch("/api/kugou/play", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "切歌失败");
+    if (kgQueueData) {
+      kgQueueData.current_index = index;
+      kgQueueData.playing = true;
+      renderKugouRows();
+    }
+    toast("已切换到 " + (data.title || label || "歌曲"), 2000);
+  } catch (err) {
+    toast("切歌失败：" + (err && err.message ? err.message : ""), 2600);
+  }
+}
+
+makeDraggable(ui.amllModal.querySelector(".modal-card"), ui.amllModal.querySelector(".modal-head"));
+makeDraggable(ui.pickModal.querySelector(".modal-card"), ui.pickModal.querySelector(".modal-head"));
+makeDraggable(ui.kugouPanel, ui.kgQueueHead);
+
 let activeLyricKey = "";
 let pickPayload = null;
 let pickCacheGen = -1;
@@ -989,6 +1140,11 @@ function renderPlayer(player) {
   ui.playerIcon.innerHTML = PLAYER_ICONS[playerIconKey(name)] || PLAYER_ICONS.music;
   ui.playerStatus.style.display = name ? "" : "none";
   ui.playerStatus.title = name ? `${clock.playing ? t("正在播放") : t("已暂停")} · ${name}` : "";
+  if (ui.kugouBtn) {
+    const isKugou = playerIconKey(name) === "kugou";
+    ui.kugouBtn.style.display = isKugou ? "" : "none";
+    if (!isKugou && ui.kugouPanel && !ui.kugouPanel.classList.contains("hidden")) closeKugouPanel();
+  }
 }
 
 const clock = {
@@ -1925,6 +2081,12 @@ ui.pickModal.addEventListener("click", (evt) => {
   if (evt.target === ui.pickModal) closePicker();
 });
 
+ui.kugouBtn.addEventListener("click", () => {
+  if (!ui.kugouPanel.classList.contains("hidden")) closeKugouPanel();
+  else openKugouPanel();
+});
+ui.kgQueueClose.addEventListener("click", closeKugouPanel);
+ui.kgQueueSearch.addEventListener("input", renderKugouRows);
 ui.amllBtn.addEventListener("click", openSettings);
 ui.amllClose.addEventListener("click", closeSettings);
 ui.amllModal.addEventListener("click", (evt) => {
@@ -2304,6 +2466,10 @@ window.addEventListener("keydown", (evt) => {
   }
   if (!ui.amllModal.classList.contains("hidden")) {
     if (evt.key === "Escape") closeSettings();
+    return;
+  }
+  if (!ui.kugouPanel.classList.contains("hidden")) {
+    if (evt.key === "Escape") closeKugouPanel();
     return;
   }
   const tag = evt.target && evt.target.tagName;

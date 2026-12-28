@@ -351,6 +351,7 @@ python main.py
 | `main.py` | 主入口：终端渲染事件循环、歌词 / 封面工作线程、键盘偏移监听 |
 | `smtc_source.py` | SMTC 独立 asyncio 线程：会话事件订阅与解绑（防重复监听）、媒体属性与时间轴读取；酷狗无时间线兜底时钟 |
 | `kugou_probe.py` | 酷狗真实进度探针（UI Automation 读进度条，~1s 快照；移植自 pc_status_reporter） |
+| `kugou_cdp.py` | 酷狗歌单直选（连接本机 CDP 调试端口，调用内嵌网页 SuperCall 桥读取歌单与播放指定曲目） |
 | `kugou_queue.py` | 酷狗播放队列读取（只读扫描 kgservice 内存里的 `temp_playlist` 分页消息，拼回「接下来播放」顺序） |
 | `state.py` | 共享状态、高精度时钟外推、实际偏移与微调同步 |
 | `supertimer.py` | Windows QPC 单调高精度计时器 |
@@ -409,8 +410,12 @@ npm run build
    - **暂停**：冻结在当前外推位置（不采信 raw=0）；**恢复**：从冻结位置继续，并把播放器时钟相对本地外推的固定偏移锁存（`live_bias`），差值不变就不重锚——恢复后播放器时钟从 0 重新计时也不会把歌词拽回开头。
    - 锁存期间若差值突变 >1.2s（例如用户拖回最前面，`live` 重新从 0 计时；或时间线恢复可信）才按 `live` 重锚，所以拖进度到开头仍然可用。
 3. **无感跳转（拖进度条 / 点歌词 seek）**：酷狗不响应 SMTC 的 `TryChangePlaybackPositionAsync`；UIA `RangeValuePattern.SetValue` 实测返回 True 但进度不动。补救：按进度条 UIA 的屏幕矩形算目标 x（刻度按 `RangeValue` 线性映射、内缩 5px 拇指半径），给酷狗主窗口（`kugou_ui`）`PostMessage` 客户区坐标的 `WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_LBUTTONUP` —— **不移动真实鼠标、不抢前台焦点、不改内存**，酷狗窗口被别的窗口挡住也能点；最小化时 `SW_SHOWNOACTIVATE` 还原量坐标后点完恢复最小化。WebUI 拖进度条 / 点歌词（`/api/control` 的 `seek`）自动走这条路，落点误差约 ±0.5~0.7s，下一次探针采样读到真实位置后按校准逻辑对齐。
-5. **播放队列（接下来播放）读取（`kugou_queue.py`）**：酷狗把播放队列维护成 `temp_playlist`，服务端按页下发（每页 50 首，`tag: "1/20/playlist_tag2"`…，共 ~990 首），由 `KuGou.exe --type=kgservice` 进程接收并留在内存里。`kugou_queue.read_queue(current_title)` 只读扫描 kgservice 进程的私有内存：找 `temp_playlist` 的 IPC 文本消息（`<< {"_t":2,"message":[...]}`，`data` 是转义过的 JSON）→ 解析每页按页号排序拼接（同页取时间戳最新、相邻页时间断层 >30 分钟截断旧残留、按 hash 去重）→ 用当前歌（`歌手 - 歌名`，或只给歌名）定位下标，返回 `items / current_index / upcoming`。实测：队列 989 首，当前「草蜢 - 失恋阵线联盟」下标 11，下一首「周杰伦 - 听妈妈的话」，与酷狗自动切歌的实际顺序一致；首次扫描 ~0.9s，缓存 pid 后 ~0.08s。限制：随机播放模式下「下一首」不等于队列下一项；纯内存读取，酷狗升级改结构就可能失效（目前无版本校验）。
-4. **封面**：酷狗 SMTC 的缩略图还会**滞后一首**（切歌瞬间拿到的还是上一首封面：第一首没有、第二首显示第一首的、第三首显示第二首的），所以酷狗会话**完全不用 SMTC 缩略图**（`_grab_cover` 跳过），统一走封面兜底按歌名/歌手重新取；`cover.py` 新增第 4 个来源——酷狗搜索拿 `album_id` → 专辑信息拿 `imgurl` 模板（`{size}` → 480）→ 下载；酷狗播放时它排在 QQ / 网易云 / iTunes 前面并发竞速。`find_cover` 缓存读取补上播放器目录、封面兜底失败会隔 1.5s 重试一次。
+4. **播放队列（接下来播放）读取（`kugou_queue.py`）**：酷狗把播放队列维护成 `temp_playlist`，服务端按页下发（每页 50 首，`tag: "1/20/playlist_tag2"`…，共 ~990 首），由 `KuGou.exe --type=kgservice` 进程接收并留在内存里。`kugou_queue.read_queue(current_title)` 只读扫描 kgservice 进程的私有内存：找 `temp_playlist` 的 IPC 文本消息（`<< {"_t":2,"message":[...]}`，`data` 是转义过的 JSON）→ 解析每页按页号排序拼接（同页取时间戳最新、相邻页时间断层 >30 分钟截断旧残留、按 hash 去重）→ 用当前歌（`歌手 - 歌名`，或只给歌名）定位下标，返回 `items / current_index / upcoming`。实测：队列 989 首，当前「草蜢 - 失恋阵线联盟」下标 11，下一首「周杰伦 - 听妈妈的话」，与酷狗自动切歌的实际顺序一致；首次扫描 ~0.9s，缓存 pid 后 ~0.08s。限制：随机播放模式下「下一首」不等于队列下一项；纯内存读取，酷狗升级改结构就可能失效（目前无版本校验）。
+5. **封面**：酷狗 SMTC 的缩略图还会**滞后一首**（切歌瞬间拿到的还是上一首封面：第一首没有、第二首显示第一首的、第三首显示第二首的），所以酷狗会话**完全不用 SMTC 缩略图**（`_grab_cover` 跳过），统一走封面兜底按歌名/歌手重新取；`cover.py` 新增第 4 个来源——酷狗搜索拿 `album_id` → 专辑信息拿 `imgurl` 模板（`{size}` → 480）→ 下载；酷狗播放时它排在 QQ / 网易云 / iTunes 前面并发竞速。`find_cover` 缓存读取补上播放器目录、封面兜底失败会隔 1.5s 重试一次。
+6. **歌单直选（`kugou_cdp.py`，纯客户端内部调用，不动鼠标键盘）**：酷狗不响应 SMTC 的切到指定曲目，UIA `SetValue` 也不生效；改用酷狗内嵌网页自带的 `external.SuperCall` 桥（864 读状态 / 681+872 读「我喜欢」/ 45 播放歌单第 N 首）。
+   - 前置条件：以 `KuGou.exe --remote_debug_port=9225 --remote-debugging-address=127.0.0.1` 启动（普通启动是单实例、没有调试口；必须完全退出含托盘后再带参数启动），在酷狗打开「推荐」页，并 `pip install websocket-client`。
+   - WebUI 在播放酷狗时顶栏出现「歌单」按钮，点开右侧浮动歌单：显示「我喜欢」全量曲目、当前曲高亮、支持搜索过滤，点任意一行即通过 `/api/kugou/play` 调 SuperCall 45 切歌（实测约 0.7s 完成并回读确认）。
+   - 顺带把 WebUI 设置 / 选择歌词弹窗与歌单浮动窗口改为**可按标题栏拖动**，避免挡住界面。
 
 ---
 

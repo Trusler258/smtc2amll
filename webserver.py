@@ -358,6 +358,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(_build_full(self.state))
         if path == "/api/candidates":
             return self._candidates()
+        if path == "/api/kugou/queue":
+            return self._kugou_queue(parsed)
         if path == "/api/config":
             return self._json({"ok": True, **cfg.public_config()})
         if path == "/api/cover":
@@ -379,7 +381,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path not in ("/api/control", "/api/select", "/api/import_lyric",
-                               "/api/fill_translations", "/api/config"):
+                               "/api/fill_translations", "/api/config", "/api/kugou/play"):
             return self._json({"ok": False, "error": "not found"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -391,6 +393,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "bad request"}, 400)
         if parsed.path == "/api/config":
             return self._update_config(payload)
+        if parsed.path == "/api/kugou/play":
+            return self._kugou_play(payload)
         if parsed.path == "/api/select":
             return self._select_lyric(payload)
         if parsed.path == "/api/import_lyric":
@@ -437,6 +441,38 @@ class _Handler(BaseHTTPRequestHandler):
                 st.set_lyric_offset(base + delta, base)
         self.state.wake()
         return self._json({"ok": True, **cfg.public_config()})
+
+    def _kugou_queue(self, parsed):
+        """酷狗歌单（客户端内部 SuperCall 桥，需带 --remote_debug_port=9225 启动）。"""
+        try:
+            import kugou_cdp
+        except Exception as exc:
+            return self._json({"ok": False, "error": "酷狗桥接模块不可用：" + str(exc)[:80], "items": []})
+        if not kugou_cdp.available():
+            return self._json({"ok": False, "error": "酷狗未开启调试端口（请用 --remote_debug_port=9225 启动并打开推荐页）",
+                               "items": []})
+        try:
+            name = urllib.parse.parse_qs(parsed.query).get("name", ["我喜欢"])[0] or "我喜欢"
+            force = "1" in urllib.parse.parse_qs(parsed.query).get("force", ["0"])
+            return self._json(kugou_cdp.queue_payload(name=name, force=force))
+        except Exception as exc:
+            return self._json({"ok": False, "error": str(exc)[:120], "items": []})
+
+    def _kugou_play(self, payload):
+        """按歌单下标直接让酷狗切歌（不动鼠标键盘）。"""
+        try:
+            import kugou_cdp
+        except Exception as exc:
+            return self._json({"ok": False, "error": "酷狗桥接模块不可用：" + str(exc)[:80]})
+        try:
+            idx = int(payload.get("index"))
+            name = str(payload.get("name") or "我喜欢")
+            r = kugou_cdp.play_index(idx, name=name)
+            return self._json(r)
+        except (ValueError, TypeError):
+            return self._json({"ok": False, "error": "invalid index"}, 400)
+        except Exception as exc:
+            return self._json({"ok": False, "error": str(exc)[:140]})
 
     def _candidates(self):
         with self.state.lock:
