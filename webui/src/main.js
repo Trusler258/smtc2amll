@@ -1007,6 +1007,8 @@ let activeLines = [];
 let lyricKey = "";
 let lastLyricGen = -1;
 let pendingSeek = false;
+let resumeSnapPending = false;   // 后台标签页恢复/重连后的第一帧：歌词直接落到当前句，不做跨行弹簧滚动
+let swapSuppressUntil = 0;       // 此时间戳前不启动换碟动画（后台切歌/休眠恢复补状态时不补播）
 let lastLyricSentTime = -1;
 let lastLyricGenSent = -1;
 let lastPlaying = null;
@@ -1567,7 +1569,7 @@ function applyFull(data) {
     // 切歌换碟动画方向：上一首=上飞/从下入，下一首（含自动切歌）=下落/从上入；
     // 首次加载或停止播放（无新歌名）不做换碟动画；
     // 标签页在后台（焦点不在本页）时切歌：跳过换碟动画，清掉可能残留的换碟状态，切回来不补播
-    if (document.hidden) {
+    if (document.hidden || performance.now() < swapSuppressUntil) {
       visual.cancelTrackSwap();
     } else if (canSwap && data.title && amllSettings.swapAnim && !isLowPerf()) {
       visual.startTrackSwap(pendingSwapDir || "next");
@@ -2465,6 +2467,9 @@ function connectRealtime() {
     // 每次连接/重连后同步当前频谱订阅状态
     rtWantSpectrum = desiredSpectrum();
     rtSend({ type: "spectrum", enabled: rtWantSpectrum });
+    // 重连（常发生在后台休眠之后）：不补播换碟动画，歌词直接落到当前句
+    swapSuppressUntil = performance.now() + 1500;
+    resumeSnapPending = true;
   };
   sock.onmessage = (ev) => {
     let data;
@@ -2506,6 +2511,12 @@ document.addEventListener("visibilitychange", () => {
   } else {
     armChromeIdle();
     syncWakeLock();
+    // 从后台标签页切回：休眠期间可能已切歌/走过进度——
+    // 不补播换碟动画（状态可能稍后才补到，留 1.5s 抑制窗口），歌词直接落到当前句不做跨行弹簧滚动
+    swapSuppressUntil = performance.now() + 1500;
+    resumeSnapPending = true;
+    needsPlayerSync = true;
+    visual.cancelTrackSwap();
   }
 });
 window.addEventListener("focus", () => {
@@ -2693,7 +2704,19 @@ function tick(now) {
     }
     lastLyricSentTime = lyricTime;
     lastLyricGenSent = clock.gen;
-    player.setCurrentTime(lyricTime, pendingSeek);
+    // 后台标签页休眠/重连后第一帧：跳过跨行弹簧滚动，直接落到当前句
+    const snapToLine = resumeSnapPending && !document.hidden;
+    if (snapToLine) resumeSnapPending = false;
+    player.setCurrentTime(lyricTime, pendingSeek || snapToLine);
+    if (snapToLine) {
+      // AMLL 对 seek 用 SLOW 弹簧（stiffness 90）从旧行慢慢滑过去；临时换成临界阻尼硬弹簧一帧到位，
+      // 下一次滚动目标变化时 updateSpringParams 会按正常策略恢复
+      try {
+        player.setLinePosYSpringParams({ stiffness: 1e6, damping: 2000 });
+      } catch {
+        /* ignore */
+      }
+    }
     pendingSeek = false;
     needsPlayerSync = false;
     player.update(dt);
