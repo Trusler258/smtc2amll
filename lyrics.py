@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 23   # 23: 酷狗播放时按队列曲目 hash 取 KRC（避免同名不同版本歌词串台）
+CACHE_VERSION = 24   # 24: 酷狗 hash 歌词为「纯音乐，请欣赏」时直接判无歌词，不回退搜错版本
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -1334,8 +1334,21 @@ def _kg_download(cid, accesskey):
     return "", None
 
 
+def _krc_plain_text(raw):
+    """把 KRC 正文的词拼成纯文本（去掉 <off,dur,0> 标记），用于识别「纯音乐，请欣赏」占位词。"""
+    return "".join(m.group(3) for m in _KRC_WORD_RE.finditer(raw or ""))
+
+
+def _is_instrumental_text(text):
+    """纯音乐占位歌词：酷狗对纯音乐曲目会返回「纯音乐，请欣赏」（有的带逗号/换行）。"""
+    t = str(text or "")
+    return ("纯音乐" in t and ("欣赏" in t or "请" in t)) or ("没有填词" in t)
+
+
 def _kg_by_hash(h, artist, title, singers=None, duration_s=0):
-    """按酷狗歌曲 hash 取歌词（krcs 候选表 → 优先 KRC 逐字，降级 LRC）。"""
+    """按酷狗歌曲 hash 取歌词（krcs 候选表 → 优先 KRC 逐字，降级 LRC）。
+    若 hash 对应的歌词是「纯音乐，请欣赏」占位行，返回带 instrumental=True 的空行 doc，
+    调用方据此判定「纯音乐」而不是回退去按歌名搜出别的版本的歌词。"""
     h = str(h or "").strip()
     if not h:
         return None
@@ -1366,16 +1379,25 @@ def _kg_by_hash(h, artist, title, singers=None, duration_s=0):
     for item in order[:4]:
         c = item["_c"]
         text, fmt = _kg_download(c.get("id"), c.get("accesskey"))
+        instr = False
         if fmt == "krc":
             lines = parse_krc(text, title=title, artist=artist)
             if lines:
                 return _doc("krc", 3, "酷狗 KRC", artist, title, lines,
                             source_id=h, artists=arts)
+            instr = _is_instrumental_text(_krc_plain_text(text))
         elif fmt == "lrc":
             lines = parse_lrc(text, title=title, artist=artist)
             if lines:
                 return _doc("lrc", 2, "酷狗 LRC", artist, title, lines,
                             source_id=h, artists=arts)
+            instr = _is_instrumental_text(text)
+        if instr:
+            d = _doc("krc" if fmt == "krc" else "lrc", 3 if fmt == "krc" else 2,
+                     "酷狗 KRC" if fmt == "krc" else "酷狗 LRC",
+                     artist, title, [], source_id=h, artists=arts)
+            d["instrumental"] = True
+            return d
     note(f"[lyric:kg] 候选均无可用歌词 hash={h} cands={len(norm)} | {artist} - {title}")
     return None
 
@@ -2136,6 +2158,19 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
                 on_done(True)
             return
 
+    # 酷狗播放且已知当前曲目 hash：先看酷狗自己给这首的歌词是不是「纯音乐，请欣赏」——
+    # 是就直接判无歌词（否则会被别的源按同名歌匹配成别的版本，例如 Energy / On the Run）。
+    kg_pre = None
+    if kg_hash:
+        try:
+            kg_pre = _kg_by_hash(kg_hash, artist, title, None, duration_s)
+        except Exception:
+            kg_pre = None
+        if kg_pre is not None and kg_pre.get("instrumental"):
+            if on_done:
+                on_done(False)
+            return
+
     def _too_sparse(new_doc, cur_doc):
         """新歌词是否明显不完整（占位 QRC / 试听片段 / 纯音乐提示）：行数远少于当前已有歌词。"""
         n_new = len(new_doc.get("lines") or [])
@@ -2166,6 +2201,8 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
 
     def _kg_source(a, t, d):
         # 酷狗播放时已有队列曲目 hash：直接按 hash 取酷狗自己的歌词（与酷狗窗口显示同版本）
+        if kg_pre and kg_pre.get("lines"):
+            return kg_pre
         if kg_hash:
             doc = _kg_by_hash(kg_hash, a, t, None, d)
             if doc and doc.get("lines"):
