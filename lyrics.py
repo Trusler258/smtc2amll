@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 20   # 20: 扩展制作信息（署名）行过滤，旧缓存作废重拉
+CACHE_VERSION = 21   # 21: 不再丢弃以「/『开头的歌词行（初音ミクの消失缺 7 行）
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -177,7 +177,10 @@ def _is_junk(t, n_title="", n_artist=""):
         return True
     if n_title and n_artist and n_artist in low and ("-" in t or "—" in t) and len(t) <= 80:
         return True
-    if t.startswith(("『", "「")) or "星曜计划" in t:
+    # 注意：不能按「以『/「开头」整行丢弃——很多歌词用引号写对白/台词
+    # （如「初音ミクの消失」有 7 行「信じたものは、「歌いたい、「アリガトウ 等）；
+    # 带引号的署名行（「作词：…」）由上面的 _is_credit 处理
+    if "星曜计划" in t:
         return True
     # 纯符号占位行：QQ 对没有歌词的曲目会返回几行 "/"，以及 "..."、"♪"、"——" 等噪声行
     if not re.sub(r"[\s\-_—–－·•:：,.，。、!！?？()（）\[\]【】『』「」\"'“”‘’/\\|~～…♪♫★☆◆◇&+*=<>]", "", t):
@@ -1814,8 +1817,8 @@ def doc_level(doc, player=""):
     时间轴顶掉 QQ/网易云等更准的来源；但它的 KRC 带译文，仍会作为译文来源补到
     QQ QRC / 网易云 YRC 等主歌词上（按歌词文本匹配，不用酷狗时间轴）。
 
-    例外：当前播放器就是酷狗音乐时，酷狗源与 AMLL TTML 同级（5）最高优先——
-    酷狗自己给的逐字 KRC 与它对齐最好。
+    例外：当前播放器就是酷狗音乐时，酷狗 KRC/LRC 提到 4.5——高于 QQ QRC/网易云 YRC(4)
+    但低于 AMLL TTML(5)：AMLL 有逐字 TTML 时仍优先用 AMLL，没有 AMLL 时用酷狗 KRC。
     """
     doc = doc or {}
     kind = doc.get("kind") or "lrc"
@@ -1825,7 +1828,7 @@ def doc_level(doc, player=""):
     if kind == "ttml":
         return 5
     if site == "kg":
-        return 5 if _is_kugou_player(player) else 2
+        return 4.5 if _is_kugou_player(player) else 2
     if kind in ("qrc", "yrc"):
         return 4
     if site == "lr":
@@ -2083,14 +2086,15 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
     should_accept() -> bool  是否仍是当前曲目（切歌后旧请求直接丢弃）
     on_doc(doc, upgraded)    doc["hit"] 表示缓存命中 / 在线结果
     优先级：LRCLIB < 酷狗(2，兜底但高于 LRCLIB) < 其他来源行级 < QQ QRC/网易云 YRC
-            < AMLL TTML < 手动导入；播放器为酷狗音乐时 酷狗 KRC/LRC 提到 5，与 AMLL TTML 同级。
+            < AMLL TTML < 手动导入；播放器为酷狗音乐时 酷狗 KRC/LRC 提到 4.5（AMLL TTML 仍在其上）。
     每个源的结果都按平台落盘保留；酷狗 KRC 即使不采用其时间轴，其译文也会按歌词
     文本匹配补到 QQ QRC / 网易云 YRC 等主歌词上；其他平台译文同理。
     """
     def tier(d):
         return doc_level(d, player)
 
-    # 酷狗播放器下只有 5 级（酷狗 / AMLL）及以上才算「足够好」，缓存到 QQ QRC(4) 仍继续竞速
+    # 缓存到 5 级（AMLL TTML / 手动）才算「足够好」就停：酷狗播放器下缓存是酷狗 KRC(4.5)
+    # 或 QQ QRC(4) 时仍继续竞速去等 AMLL
     stop_tier = 5 if _is_kugou_player(player) else 4
 
     # 用户手动选过的歌词版本优先：按记住的选择加载，不再自动竞速
