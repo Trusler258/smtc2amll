@@ -386,7 +386,8 @@ def build_amll_lines(doc, artist_hint=""):
         else:
             is_duet = bool(r["duet"])
         main_w, bg_w = r["main"], r["bg"]
-        rom = _roman_with_role(r.get("label"), r.get("rom"))
+        # 两人对唱（duet_active）：左右布局本身已经区分谁在唱，不再显示 男/女/名字 小字幕
+        rom = _roman_with_role(None if duet_active else r.get("label"), r.get("rom"))
         if main_w:
             out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
             if bg_w:
