@@ -45,7 +45,7 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_ROOT = os.path.join(BASE_DIR, "LRC_temp")
 CACHE_DIR = os.path.join(CACHE_ROOT, "Lyrics")
-CACHE_VERSION = 18   # 17: 修复歌名同名歌词行被 _is_junk 误删；18: 酷狗 KRC 分人前缀/歌词源优先级调整，旧缓存作废重拉
+CACHE_VERSION = 19   # 19: 修复 KRC 词时间按行首绝对偏移解析（女：/男：零时长前缀不再把整句顶后几秒）
 # 缓存按平台分文件夹、歌名-歌手命名，所有平台的原始结果都保留
 SITE_FOLDERS = {"qq": "QQ音乐", "ne": "网易云", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "lr": "LRCLIB", "amll": "AMLL", "custom": "手动"}
 UA = "smtc2amll-test/1.0"
@@ -315,31 +315,36 @@ def parse_krc(raw, title="", artist=""):
         body = line.strip()[m.end():]
         if start == 0 and dur == 0:
             continue
-        units, prev_end, prev_word_dur = [], 0, 0
+        units, prev_end, prev_word_dur, seen_timed = [], 0, 0, False
         for wm in _KRC_WORD_RE.finditer(body):
             piece = wm.group(3)
             if not piece:
                 continue
             off, wd = int(wm.group(1)), int(wm.group(2))
-            if off == 0 and wd == 0 and units:
-                # 无时间残留字（如行首/行尾「山」）：接在上一字后面
+            solid = bool(piece.strip())
+            if wd == 0 and solid and off == 0 and seen_timed and prev_end > 0:
+                # 无时间残留字（如行尾「山」）：接在上一字后面（保留旧兜底）
                 ws = prev_end
-                we = max(ws + (prev_word_dur or 1), dur)
+                we = ws + (prev_word_dur or 1)
             else:
-                ws = off if off >= prev_end else prev_end
+                # KRC 的时间是「相对行首」的偏移：ws = off，绝对不能用 prev_end 累加。
+                # 行首「女：」「男：」这类 0 时长标记占 0ms（不是把冒号拉长到行尾），
+                # 否则后面的字整体被顶后几秒：首句没有逐字动画、第二句与第一句重叠一起亮。
+                ws = off
                 if wd > 0:
-                    we = ws + wd
-                elif not piece.strip():
-                    # 空格等零时长词段只是时间点，不拉长到行尾，也不推动后续字
-                    we = ws
-                elif prev_word_dur > 0:
-                    # 实字但 KRC 给了 0 时长（常见于行尾最后一字）：继承上一字时长
-                    we = ws + min(prev_word_dur, 1500)
+                    we = off + wd
+                elif not solid:
+                    # 空格等零时长词段只是时间点，不拉长、不推动后续字
+                    we = off
                 else:
-                    we = ws + 1
-            if we - ws > 0 and piece.strip():
+                    # 实字但 KRC 给了 0 时长：瞬时字（1ms），不占后续时间
+                    we = off + 1
+            if solid and we > ws:
                 prev_word_dur = we - ws
-            prev_end = max(prev_end, we)
+            if we > prev_end:
+                prev_end = we
+            if wd > 0:
+                seen_timed = True
             units.append({"text": piece, "start": start + ws, "end": start + we})
         if not units:
             continue
