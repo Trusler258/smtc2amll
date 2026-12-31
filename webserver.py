@@ -19,6 +19,21 @@ from supertimer import supertimer
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DIST_DIR = os.path.join(BASE_DIR, "webui", "dist")
 DEFAULT_PORT = 17890
+ACCESS_LOG = os.path.join(BASE_DIR, "webui_access.log")
+
+
+def _trace(line):
+    """轻量访问日志（排查平板/局域网加载问题用）：webui_access.log，超过 256KB 截半。"""
+    try:
+        if os.path.exists(ACCESS_LOG) and os.path.getsize(ACCESS_LOG) > 256 * 1024:
+            with open(ACCESS_LOG, "rb") as f:
+                tail = f.read()[-96 * 1024:]
+            with open(ACCESS_LOG, "wb") as f:
+                f.write(tail)
+        with open(ACCESS_LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("[%m-%d %H:%M:%S] ") + line + "\n")
+    except Exception:
+        pass
 
 
 def _apply_doc_site_offset(st, doc, artist, title, allow_legacy=False):
@@ -179,8 +194,9 @@ def _ws_encode(payload, opcode=0x1):
 class _WsClient:
     """单个 WebSocket 连接：写帧带锁（推送线程与心跳/控制帧互不交错）。"""
 
-    def __init__(self, wfile):
+    def __init__(self, wfile, sock=None):
         self.wfile = wfile
+        self.sock = sock
         self.lock = threading.Lock()
         self.alive = True
         self.want_spectrum = True
@@ -191,6 +207,14 @@ class _WsClient:
         with self.lock:
             if not self.alive:
                 return False
+            # 写超时保护：平板休眠/断网/信号差时单条 WS 的发送缓冲可能写满，
+            # 原来没有超时会让推送线程卡死在这一个客户端上，连带所有客户端都收不到状态。
+            # 3 秒写不出去直接判死，让前端重连，推送线程继续服务其他人。
+            if self.sock is not None:
+                try:
+                    self.sock.settimeout(3.0)
+                except Exception:
+                    pass
             try:
                 self.wfile.write(data)
                 self.wfile.flush()
@@ -198,6 +222,12 @@ class _WsClient:
             except Exception:
                 self.alive = False
                 return False
+            finally:
+                if self.sock is not None:
+                    try:
+                        self.sock.settimeout(45.0)
+                    except Exception:
+                        pass
 
     def send_text(self, text):
         return self._write(0x1, text.encode("utf-8"))
@@ -272,14 +302,22 @@ class _WsHub:
             self.last_sync = now
             for c in clients:
                 c.needs_full = False
-                if not c.send_text(text):
+                try:
+                    ok = c.send_text(text)
+                except Exception:
+                    ok = False
+                if not ok:
                     self.remove(c)
         elif self.state.playing and now - self.last_sync >= 0.3:
             sync = _build_sync(self.state)
             text = json.dumps(sync, ensure_ascii=False, separators=(",", ":"))
             self.last_sync = now
             for c in clients:
-                if not c.send_text(text):
+                try:
+                    ok = c.send_text(text)
+                except Exception:
+                    ok = False
+                if not ok:
                     self.remove(c)
         # 2) 频谱：只推给需要频谱的连接；普通帧约 45fps，起音瞬时放行
         want_spec = [c for c in clients if c.want_spectrum and c.alive]
@@ -319,6 +357,10 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, data, ctype, cache="no-cache"):
+        try:
+            _trace("  RES %s %s %s -> %s (%dB)" % (self.client_address[0], self.command, self.path[:100], code, len(data)))
+        except Exception:
+            pass
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -346,6 +388,10 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(code, data, "application/json; charset=utf-8")
 
     def do_GET(self):
+        try:
+            _trace("REQ %s GET %s UA=%s" % (self.client_address[0], self.path[:120], (self.headers.get("User-Agent") or "")[:110]))
+        except Exception:
+            pass
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path == "/api/ws":
@@ -379,6 +425,10 @@ class _Handler(BaseHTTPRequestHandler):
         return self._static(path)
 
     def do_POST(self):
+        try:
+            _trace("REQ %s POST %s UA=%s" % (self.client_address[0], self.path[:120], (self.headers.get("User-Agent") or "")[:110]))
+        except Exception:
+            pass
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path not in ("/api/control", "/api/select", "/api/import_lyric",
                                "/api/fill_translations", "/api/config", "/api/kugou/play"):
@@ -690,8 +740,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.close_connection = True
-        client = _WsClient(self.wfile)
+        client = _WsClient(self.wfile, self.connection)
         hub.add(client)
+        try:
+            _trace("  WS open %s" % (self.client_address[0],))
+        except Exception:
+            pass
         try:
             self.connection.settimeout(45.0)
             while client.alive:
@@ -744,6 +798,10 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             client.alive = False
             hub.remove(client)
+            try:
+                _trace("  WS close %s" % (self.client_address[0],))
+            except Exception:
+                pass
 
     def _sse(self):
         self.send_response(200)
