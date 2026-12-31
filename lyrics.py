@@ -1466,6 +1466,56 @@ def _kw_search_items(artist, title, duration_s=0):
     return items
 
 
+_KW_KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af]")
+_KW_CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+_KW_LATIN_RE = re.compile(r"[A-Za-z]")
+
+
+def _kw_is_translation_of(orig, trans):
+    """酷我对带译文的歌词会把「原文行」和「独立译文行」拆成两条返回（译文行紧跟原文行）。
+    通过文字判断后一条是不是前一条的译文：日语/韩语原文→中文译文，或纯拉丁字母原文→中文译文；
+    中文原文（酷我常见）不做配对，避免把正常歌词行误当译文吞掉。"""
+    o, t = (orig or "").strip(), (trans or "").strip()
+    if not o or not t or o == t:
+        return False
+    o_kana, t_kana = bool(_KW_KANA_RE.search(o)), bool(_KW_KANA_RE.search(t))
+    o_cjk, t_cjk = bool(_KW_CJK_RE.search(o)), bool(_KW_CJK_RE.search(t))
+    o_lat = bool(_KW_LATIN_RE.search(o))
+    if o_kana and t_cjk and not t_kana:
+        return True
+    if o_lat and not o_cjk and t_cjk and not t_kana:
+        return True
+    return False
+
+
+def _kw_fold_trans_lines(lines):
+    """把酷我「原文行 + 紧随其后的独立译文行」折叠为原文行的 trans，并删掉多余的译文行。
+    判定还要求译文行的时间紧贴原文行结束（或与原文同时间），避免误伤正常双语歌词。"""
+    out, folded = [], 0
+    i, n = 0, len(lines or [])
+    while i < n:
+        cur = lines[i]
+        if i + 1 < n:
+            nxt = lines[i + 1]
+            same_or_follow = (abs((nxt.get("start") or 0) - (cur.get("end") or 0)) <= 400
+                              or abs((nxt.get("start") or 0) - (cur.get("start") or 0)) <= 200)
+            if same_or_follow and _kw_is_translation_of(cur.get("text"), nxt.get("text")):
+                if not (cur.get("trans") or "").strip():
+                    cur["trans"] = (nxt.get("text") or "").strip()
+                cur["end"] = max(cur.get("end") or 0, nxt.get("end") or 0)
+                folded += 1
+                out.append(cur)
+                i += 2
+                continue
+        out.append(cur)
+        i += 1
+    for j, ln in enumerate(out):
+        nxt_start = out[j + 1].get("start") if j + 1 < len(out) else None
+        if nxt_start is not None and nxt_start > (ln.get("start") or 0):
+            ln["end"] = nxt_start
+    return out, folded
+
+
 def _kw_by_rid(rid, artist, title, singers=None):
     rid = str(rid or "").strip()
     if not rid:
@@ -1488,6 +1538,8 @@ def _kw_by_rid(rid, artist, title, singers=None):
         ss, msec = divmod(rest, 1000)
         rows.append(f"[{mm:02d}:{ss:02d}.{msec // 10:02d}]{txt}")
     lines = parse_lrc("\n".join(rows), title=title, artist=artist) if rows else []
+    if lines:
+        lines, _folded = _kw_fold_trans_lines(lines)
     if not lines:
         note(f"[lyric:kw] 无可用歌词 rid={rid} lrclist={len(lr)} | {artist} - {title}")
         return None
@@ -1858,6 +1910,20 @@ def doc_level(doc, player=""):
     return 3
 
 
+# 行级 LRC（tier 3）内部细分：网易云 > QQ > 酷我 > 咪咕。
+# 酷我 LRC 质量通常不如网易云（译文拆成独立行、行数虚高），不能靠先到先得或行数抢走主歌词。
+_SITE_LRC_TIE = {"ne": 0.30, "qq": 0.25, "kw": 0.10, "mg": 0.05}
+
+
+def doc_rank(doc, player=""):
+    """同一 doc_level 内的细分排序值（整数级不变，仅 tier 3 行级来源加小数偏好）。"""
+    lvl = doc_level(doc, player)
+    if lvl == 3:
+        site = (doc or {}).get("site") or _infer_site((doc or {}).get("kind"), (doc or {}).get("source"))
+        return lvl + _SITE_LRC_TIE.get(site, 0.0)
+    return lvl
+
+
 def _safe_cache_name(artist, title):
     name = f"{title} - {artist}".strip(" -")
     table = str.maketrans({"<": "＜", ">": "＞", ":": "：", '"': "＂", "/": "／",
@@ -1908,6 +1974,12 @@ def cache_load_site(artist, title, site):
             doc = json.load(f)
         if doc.get("v") == CACHE_VERSION and doc.get("lines"):
             doc["site"] = site
+            if site == "kw":
+                # 旧版酷我把译文行当成独立歌词行落盘（行数翻倍、译文错位显示）：读入时折叠修复并回写
+                fixed, folded = _kw_fold_trans_lines(doc["lines"])
+                if folded > 0:
+                    doc["lines"] = fixed
+                    cache_save(artist, title, doc)
             return doc
     except Exception:
         pass
@@ -1925,13 +1997,24 @@ def cache_load_all(artist, title, include_custom=False):
     return out
 
 
+def _doc_too_sparse(new_doc, cur_doc):
+    """新歌词是否明显不完整（占位 QRC / 试听片段 / 纯音乐提示）：行数远少于当前已有歌词。"""
+    n_new = len(new_doc.get("lines") or [])
+    n_cur = len(cur_doc.get("lines") or [])
+    return n_cur >= 8 and n_new <= max(2, int(n_cur * 0.35))
+
+
 def cache_load(artist, title, player=""):
     docs = cache_load_all(artist, title)
     if not docs:
         return None
+    doc_list = list(docs.values())
+    # 先排除明显残缺的高等级缓存（如只有十几行的 QQ 占位 QRC），不让它顶掉行数完整的网易云 LRC
+    fullest = max(doc_list, key=lambda d: len(d.get("lines") or []))
+    cands = [d for d in doc_list if d is fullest or not _doc_too_sparse(d, fullest)]
     best, best_key = None, None
-    for doc in docs.values():
-        key = (doc_level(doc, player), _has_trans(doc.get("lines") or []), len(doc.get("lines") or []))
+    for doc in cands:
+        key = (doc_rank(doc, player), _has_trans(doc.get("lines") or []), len(doc.get("lines") or []))
         if best_key is None or key > best_key:
             best, best_key = doc, key
     for doc in docs.values():
@@ -2129,7 +2212,7 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
     文本匹配补到 QQ QRC / 网易云 YRC 等主歌词上；其他平台译文同理。
     """
     def tier(d):
-        return doc_level(d, player)
+        return doc_rank(d, player)
 
     # 缓存到 5 级（AMLL TTML / 手动）才算「足够好」就停：酷狗播放器下缓存是酷狗 KRC(4.5)
     # 或 QQ QRC(4) 时仍继续竞速去等 AMLL
