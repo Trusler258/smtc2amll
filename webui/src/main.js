@@ -1876,6 +1876,7 @@ function applyFull(data) {
     ? Number(data.offset_delta_ms)
     : clock.offset;
   clock.loaded = true;
+  clearBootWatchdog();
 
   if (trackChanged) {
     document.title = data.title ? (data.artist ? `${data.title} — ${data.artist}` : data.title) : "smtc2amll";
@@ -2878,9 +2879,26 @@ const GUARD_STALL_MS = 5000;
 const GUARD_WARMUP_MS = 3000;
 const GUARD_PROMPT_COOLDOWN_MS = 5 * 60 * 1000;
 const GUARD_MANUAL_COOLDOWN_MS = 60 * 1000;
+// 触屏 / 移动设备（iPad、iPhone、Android 平板等）：window focus 事件不可靠，
+// 而且多数被当成无人值守的歌词副屏 —— 监测阈值收紧，低帧时直接自动降级，不等待用户点提示按钮。
+const IS_MOBILE_TOUCH = (() => {
+  try {
+    const ua = navigator.userAgent || "";
+    if (/iPad|iPhone|iPod|Android/i.test(ua)) return true;
+    if (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1) return true;
+    return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
+})();
+const GUARD_TOUCH_WARMUP_MS = 1200;
+const GUARD_TOUCH_STALL_MS = 2500;
+const GUARD_TOUCH_SEVERE_HOLD = 3;
+const GUARD_TOUCH_LOW_HOLD = 5;
 let manualPerfOverrideAt = -1e9;
+let guardLastAutoLowAt = -1e9;
 let guardActive = false;
-let guardWindowFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+let guardWindowFocused = IS_MOBILE_TOUCH ? true : typeof document.hasFocus === "function" ? document.hasFocus() : true;
 let guardStartAt = 0;
 let guardBucketStart = 0;
 let guardBucketFrames = 0;
@@ -2930,7 +2948,8 @@ function forceCompatFromGuard(message) {
 
 // 与 tick 共用同一个 rAF 时间戳（不再额外开第二个 rAF 循环）
 function guardStep(now) {
-  if (document.hidden || !guardWindowFocused || amllSettings.perfGuard === false) {
+  // 触屏设备不依赖 window focus：移动浏览器经常不触发 focus 事件，导致监测永远不激活
+  if (document.hidden || (!IS_MOBILE_TOUCH && !guardWindowFocused) || amllSettings.perfGuard === false) {
     guardActive = false;
     return;
   }
@@ -2939,10 +2958,13 @@ function guardStep(now) {
     updatePerfGuardUi(now);
     return;
   }
+  const warmupMs = IS_MOBILE_TOUCH ? GUARD_TOUCH_WARMUP_MS : GUARD_WARMUP_MS;
+  const stallMs = IS_MOBILE_TOUCH ? GUARD_TOUCH_STALL_MS : GUARD_STALL_MS;
+  const severeHold = IS_MOBILE_TOUCH ? GUARD_TOUCH_SEVERE_HOLD : GUARD_SEVERE_HOLD;
   const rawGap = now - guardPrevRafAt;
   guardPrevRafAt = now;
-  // 持续无响应满 5 秒（排除切后台/失焦/预热期）：强制兼容模式
-  if (rawGap >= GUARD_STALL_MS && now - guardStartAt >= GUARD_WARMUP_MS) {
+  // 持续无响应满阈值（排除切后台/失焦/预热期）：强制兼容模式
+  if (rawGap >= stallMs && now - guardStartAt >= warmupMs) {
     if (now - guardLastAutoAt >= GUARD_MANUAL_COOLDOWN_MS && now - manualPerfOverrideAt >= GUARD_MANUAL_COOLDOWN_MS) {
       forceCompatFromGuard(t("页面持续卡死超过 {s} 秒，已自动强制切换到兼容模式", { s: Math.round(rawGap / 1000) }));
     } else {
@@ -2956,17 +2978,18 @@ function guardStep(now) {
     const fps = (guardBucketFrames * 1000) / bucketDur;
     guardLastFps = Math.max(1, Math.round(fps));
     guardBuckets.push(fps);
-    if (guardBuckets.length > GUARD_LOW_HOLD) guardBuckets.shift();
+    const lowHold = IS_MOBILE_TOUCH ? GUARD_TOUCH_LOW_HOLD : GUARD_LOW_HOLD;
+    if (guardBuckets.length > lowHold) guardBuckets.shift();
     guardBucketStart = now;
     guardBucketFrames = 0;
     updatePerfGuardUi(now);
 
-    if (now - guardStartAt < GUARD_WARMUP_MS) return;
+    if (now - guardStartAt < warmupMs) return;
     if (now - manualPerfOverrideAt < GUARD_MANUAL_COOLDOWN_MS) return;
 
-    // 1) 持续严重低帧：<5 FPS 连续 5 秒
-    if (guardBuckets.length >= GUARD_SEVERE_HOLD) {
-      const sev = guardBuckets.slice(-GUARD_SEVERE_HOLD);
+    // 1) 持续严重低帧：<5 FPS 连续 5 秒（触屏 3 秒）
+    if (guardBuckets.length >= severeHold) {
+      const sev = guardBuckets.slice(-severeHold);
       if (sev.every((v) => v < GUARD_SEVERE_FPS)) {
         if (now - guardLastAutoAt >= GUARD_MANUAL_COOLDOWN_MS) {
           forceCompatFromGuard(t("页面已连续约 5 秒低于 5 FPS（当前约 {fps} FPS），已自动强制切换到兼容模式", { fps: guardLastFps }));
@@ -2975,7 +2998,39 @@ function guardStep(now) {
       }
     }
 
-    // 2) 持续低帧：<15 FPS 连续 10 秒且当前不在低性能/兼容模式 → 建议开启（带按钮）
+    // 2) 触屏 / 移动设备：持续低帧时直接自动降级（先低性能，仍卡再兼容），不弹提示等用户点击
+    if (IS_MOBILE_TOUCH) {
+      if (isCompat()) return;
+      if (guardBuckets.length >= GUARD_TOUCH_LOW_HOLD) {
+        const low = guardBuckets.slice(-GUARD_TOUCH_LOW_HOLD);
+        const avg = low.reduce((a, b) => a + b, 0) / low.length;
+        if (avg < GUARD_LOW_FPS && low.every((v) => v < GUARD_LOW_FPS)) {
+          if (!isLowPerf() && avg >= 9) {
+            // 先降一档：低性能模式（观感损失小）；重置窗口重新观察，仍低帧再切兼容
+            if (now - guardLastAutoLowAt >= GUARD_MANUAL_COOLDOWN_MS) {
+              guardLastAutoLowAt = now;
+              amllSettings.lowPerf = true;
+              saveAmllSettings();
+              applyAmllSettings();
+              resetGuardWindow(now);
+              toast(
+                t("页面持续低帧（均值约 {avg} FPS），已自动开启低性能模式", { avg: Math.round(avg) }),
+                5000,
+                { force: true },
+              );
+            }
+          } else if (now - guardLastAutoAt >= GUARD_MANUAL_COOLDOWN_MS) {
+            // 低于 9 FPS 或低性能模式下仍低帧 → 直接兼容模式
+            forceCompatFromGuard(
+              t("页面持续低帧（均值约 {avg} FPS），已自动切换到兼容模式", { avg: Math.round(avg) }),
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    // 3) 桌面：持续低帧：<15 FPS 连续 10 秒且当前不在低性能/兼容模式 → 建议开启（带按钮）
     if (!isLowPerf() && guardBuckets.length >= GUARD_LOW_HOLD && now >= guardNextPromptAt) {
       const low = guardBuckets.slice(-GUARD_LOW_HOLD);
       const avg = low.reduce((a, b) => a + b, 0) / low.length;
@@ -2999,6 +3054,33 @@ function guardStep(now) {
       }
     }
   }
+}
+
+// 启动看门狗：触屏设备上如果迟迟没有收到首帧状态（初始特效太重把界面和状态更新一起拖死），
+// 立即自动切到兼容模式把界面救回来，并确认实时连接确实已发起。
+let bootWatchdogTimer = 0;
+function clearBootWatchdog() {
+  clearTimeout(bootWatchdogTimer);
+  bootWatchdogTimer = 0;
+}
+function armBootWatchdog() {
+  clearBootWatchdog();
+  bootWatchdogTimer = window.setTimeout(() => {
+    bootWatchdogTimer = 0;
+    if (clock.loaded) return;
+    if (IS_MOBILE_TOUCH && !amllSettings.compatMode) {
+      amllSettings.compatMode = true;
+      saveAmllSettings();
+      applyAmllSettings();
+      updatePerfGuardUi(performance.now(), true);
+      toast(t("启动时界面负载过重，已自动切换到兼容模式"), 5000, { force: true });
+    }
+    const wsBad = !rtWs || rtWs.readyState >= 2;
+    if (wsBad && !rtFallbackSse) {
+      rtRetryDelay = 700;
+      connectRealtime();
+    }
+  }, IS_MOBILE_TOUCH ? 4000 : 12000);
 }
 
 function tick(now) {
@@ -3095,6 +3177,12 @@ function tick(now) {
 }
 
 loadAmllSettings();
+try {
+  // 手动兜底：?compat=1 强制本次以兼容模式启动（iPad 等弱设备调试用）
+  if (new URLSearchParams(location.search).get("compat") === "1") amllSettings.compatMode = true;
+} catch {
+  /* ignore */
+}
 updateBackdropScale();
 applyAmllSettings();
 if (amllSettings.immersive) {
@@ -3102,3 +3190,4 @@ if (amllSettings.immersive) {
 }
 requestAnimationFrame(tick);
 connectRealtime();
+armBootWatchdog();

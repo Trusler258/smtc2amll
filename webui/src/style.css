@@ -1937,8 +1937,10 @@ body.no-lyrics .message {
 
 /* ===== 3D vinyl / album card ===== */
 .left-col {
+  /* 基础宽度必须不依赖容器查询单位：iPadOS 15 等旧 Safari 不支持 cqw，
+     若 --s 只写 cqw，width: var(--s) 会在计算值时整条失效回退成 auto，
+     左列就会被封面图片的原始尺寸撑开或缩小（整个播放控件、进度条、按钮跟着变） */
   --s: min(100%, 37vh, 352px);
-  --s: min(37vh, 352px, 72cqw);
   --play-x: 0px;
   /* 固定列宽：长歌名 / 长歌手 / 长专辑只在本列内省略截断，绝不把左侧视觉区或卡片比例撑开 */
   width: var(--s);
@@ -1951,6 +1953,13 @@ body.no-lyrics .message {
   gap: 20px;
   translate: calc(var(--play-x) + var(--col-x, 0px)) var(--col-y, 0px);
   transition: translate 0.9s cubic-bezier(0.22, 0.8, 0.25, 1);
+}
+
+/* 仅支持容器查询单位的浏览器才用 72cqw 版本；旧 Safari（iPadOS 15 / iOS 15）会落到上面的固定公式 */
+@supports (width: 1cqw) {
+  .left-col {
+    --s: min(37vh, 352px, 72cqw);
+  }
 }
 
 .left-col > .card-stage,
