@@ -3,6 +3,7 @@ import "@applemusic-like-lyrics/core/style.css";
 import "./style.css";
 import { createVisual } from "./visual.js";
 import { t, setLang, applyStaticI18n } from "./i18n.js";
+import { WAKE_MP4, WAKE_WEBM } from "./wake_media.js";
 
 const $ = (id) => document.getElementById(id);
 const root = $("app");
@@ -704,39 +705,143 @@ function applyAmllSettings() {
   syncSettingsUI();
 }
 
-// ===== 保持屏幕常亮（Screen Wake Lock API） =====
+// ===== 保持屏幕常亮（Screen Wake Lock API + 静音视频兼容回退） =====
+// 首选 Screen Wake Lock API（安全上下文 + 支持的浏览器：桌面 Chrome/Edge、Android、iOS 16.4+ Safari 等）；
+// 浏览器没有 Wake Lock 或请求失败时（iPadOS 15 及更早、局域网纯 HTTP 地址等），
+// 回退为循环播放极小静音视频（NoSleep 思路），移动端浏览器会因此保持屏幕点亮。
+// 注意：视频回退需要一次用户手势（点一下页面/开关）才能起播，这是系统自动播放策略决定的。
 let wakeLock = null;
-let wakeLockError = "";
+let wakeRequesting = false;
+let wakeError = "";
+let wakeVideo = null;
+let wakeVideoPlaying = false;
+let wakeVideoBlocked = false; // play() 被自动播放策略拦截，等待一次用户手势
+let wakeGuardTimer = 0;
 
 function wakeLockSupported() {
   return typeof navigator !== "undefined" && "wakeLock" in navigator && typeof navigator.wakeLock?.request === "function";
 }
 
+function wakeVideoSupported() {
+  if (typeof document === "undefined") return false;
+  try {
+    const v = document.createElement("video");
+    return !!(v.canPlayType && v.canPlayType("video/mp4") !== "");
+  } catch {
+    return false;
+  }
+}
+
+function ensureWakeVideo() {
+  if (wakeVideo) return wakeVideo;
+  const v = document.createElement("video");
+  v.setAttribute("playsinline", "");
+  v.setAttribute("webkit-playsinline", "");
+  v.setAttribute("x5-playsinline", "");
+  v.muted = true;
+  v.defaultMuted = true;
+  v.setAttribute("muted", "");
+  v.loop = true;
+  v.setAttribute("loop", "");
+  v.preload = "auto";
+  v.setAttribute("aria-hidden", "true");
+  v.tabIndex = -1;
+  v.disablePictureInPicture = true;
+  v.setAttribute("disablepictureinpicture", "");
+  // 留在文档流内且保持非零尺寸：iOS 对 display:none / 零尺寸视频不会真正播放
+  v.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;";
+  for (const [type, src] of [["video/mp4", WAKE_MP4], ["video/webm", WAKE_WEBM]]) {
+    const s = document.createElement("source");
+    s.type = type;
+    s.src = src;
+    v.appendChild(s);
+  }
+  v.addEventListener("play", () => {
+    if (v !== wakeVideo) return;
+    wakeVideoPlaying = true;
+    wakeVideoBlocked = false;
+    updateWakeHint();
+  });
+  v.addEventListener("pause", () => {
+    if (v !== wakeVideo) return;
+    wakeVideoPlaying = false;
+    updateWakeHint();
+  });
+  document.body.appendChild(v);
+  wakeVideo = v;
+  return v;
+}
+
+function pauseWakeVideo() {
+  wakeVideoPlaying = false;
+  wakeVideoBlocked = false;
+  if (wakeVideo) {
+    try {
+      wakeVideo.pause();
+      wakeVideo.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function armWakeGuard() {
+  if (wakeGuardTimer) return;
+  // 视频回退模式每隔几秒自检一次：后台回来被系统暂停、被其他应用打断后自动续播
+  wakeGuardTimer = window.setInterval(() => {
+    if (!amllSettings.keepAwake) return;
+    if (document.hidden || wakeRequesting || wakeLock) return;
+    if (wakeVideo && wakeVideoPlaying && !wakeVideo.paused && !wakeVideo.ended) return;
+    // 只有“没有 Wake Lock 可用”或“已经在用视频回退”时自检续播；
+    // 原生 API 可用但请求失败的（如桌面未聚焦）不在这里循环重试
+    if (wakeLockSupported() && !wakeVideo) return;
+    syncWakeLock();
+  }, 8000);
+}
+
 function updateWakeHint() {
   if (!ui.wakeHint) return;
+  const canNative = wakeLockSupported();
+  const canVideo = wakeVideoSupported();
   if (!amllSettings.keepAwake) {
-    ui.wakeHint.textContent = wakeLockSupported()
+    ui.wakeHint.textContent = canNative || canVideo
       ? t("屏幕常亮未开启（开启后本页面在前台时屏幕不会自动熄灭）")
-      : t("屏幕常亮未开启（当前浏览器不支持 Wake Lock API）");
+      : t("屏幕常亮未开启（当前浏览器不支持屏幕常亮）");
     return;
   }
-  if (!wakeLockSupported()) {
-    ui.wakeHint.textContent = t("当前环境不支持屏幕常亮：浏览器未提供 Wake Lock API（局域网 HTTP 地址常被浏览器限制，需 HTTPS 或本机 localhost 访问）");
+  if (wakeLock) {
+    ui.wakeHint.textContent = t("屏幕常亮已生效：页面在前台时保持屏幕常亮");
     return;
   }
-  if (wakeLockError) {
-    ui.wakeHint.textContent = t("屏幕常亮暂不可用：{msg}（切回前台会自动重试）", { msg: wakeLockError });
+  if (wakeVideoPlaying) {
+    ui.wakeHint.textContent = t("屏幕常亮已生效（视频兼容模式：用于不支持 Wake Lock 的浏览器，如 iPad / 局域网 HTTP）");
     return;
   }
-  ui.wakeHint.textContent = wakeLock
-    ? t("屏幕常亮已生效：页面在前台时保持屏幕常亮")
-    : t("已请求屏幕常亮，等待浏览器授予…");
+  if (wakeRequesting) {
+    ui.wakeHint.textContent = t("已请求屏幕常亮，等待浏览器授予…");
+    return;
+  }
+  if (wakeVideoBlocked) {
+    ui.wakeHint.textContent = t("屏幕常亮待激活：轻触页面任意位置即可生效（视频兼容模式）");
+    return;
+  }
+  if (!canNative && !canVideo) {
+    ui.wakeHint.textContent = t("当前环境不支持屏幕常亮：浏览器既没有 Wake Lock API，也无法播放兼容视频（可改用 HTTPS / localhost 访问，或在系统设置里关闭自动锁屏）");
+    return;
+  }
+  if (wakeError) {
+    ui.wakeHint.textContent = t("屏幕常亮暂不可用：{msg}（切回前台会自动重试）", { msg: wakeError });
+    return;
+  }
+  ui.wakeHint.textContent = t("屏幕常亮未生效，正在重试…");
 }
 
 async function syncWakeLock() {
-  const want = !!amllSettings.keepAwake && wakeLockSupported();
+  const want = !!amllSettings.keepAwake;
   if (!want) {
-    wakeLockError = "";
+    wakeError = "";
+    wakeVideoBlocked = false;
+    pauseWakeVideo();
     if (wakeLock) {
       const lock = wakeLock;
       wakeLock = null;
@@ -749,34 +854,94 @@ async function syncWakeLock() {
     updateWakeHint();
     return;
   }
-  if (document.hidden || wakeLock) {
+  armWakeGuard();
+  if (document.hidden) {
     updateWakeHint();
     return;
   }
-  try {
-    const lock = await navigator.wakeLock.request("screen");
-    // 若请求期间被关闭或切后台，立即释放掉刚拿到的锁
-    if (!amllSettings.keepAwake || document.hidden) {
-      try {
-        await lock.release();
-      } catch {
-        /* ignore */
-      }
+  if (wakeVideo && wakeVideo.paused) wakeVideoPlaying = false;
+
+  // 1) 原生 Wake Lock
+  if (wakeLockSupported()) {
+    if (wakeLock) {
+      pauseWakeVideo();
       updateWakeHint();
       return;
     }
-    wakeLock = lock;
-    wakeLockError = "";
-    lock.addEventListener("release", () => {
-      if (wakeLock === lock) wakeLock = null;
+    if (wakeRequesting) {
       updateWakeHint();
-    });
-  } catch (err) {
-    wakeLock = null;
-    wakeLockError = (err && (err.message || err.name)) || t("权限被拒绝");
+      return;
+    }
+    wakeRequesting = true;
+    updateWakeHint();
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      wakeRequesting = false;
+      // 若请求期间被关闭或切后台，立即释放掉刚拿到的锁
+      if (!amllSettings.keepAwake || document.hidden) {
+        try {
+          await lock.release();
+        } catch {
+          /* ignore */
+        }
+        updateWakeHint();
+        return;
+      }
+      wakeLock = lock;
+      wakeError = "";
+      pauseWakeVideo();
+      lock.addEventListener("release", () => {
+        if (wakeLock === lock) wakeLock = null;
+        updateWakeHint();
+        // 系统释放（切后台回来、省电策略等）后自动重取 / 回退
+        if (amllSettings.keepAwake && !document.hidden) syncWakeLock();
+      });
+      updateWakeHint();
+      return;
+    } catch (err) {
+      wakeRequesting = false;
+      wakeError = (err && (err.message || err.name)) || t("权限被拒绝");
+      // 不直接返回：继续尝试视频回退（部分浏览器暴露了 API 但实际拒绝）
+    }
+  }
+
+  // 2) 视频回退
+  if (wakeVideoSupported()) {
+    if (wakeVideoPlaying) {
+      updateWakeHint();
+      return;
+    }
+    try {
+      const v = ensureWakeVideo();
+      await v.play();
+      if (!amllSettings.keepAwake || document.hidden) {
+        pauseWakeVideo();
+        updateWakeHint();
+        return;
+      }
+      wakeVideoPlaying = true;
+      wakeVideoBlocked = false;
+      wakeError = "";
+    } catch (err) {
+      wakeVideoPlaying = false;
+      // 自动播放被拦截：等一次用户手势（点开关 / 点页面）再起播
+      wakeVideoBlocked = true;
+    }
   }
   updateWakeHint();
 }
+
+// 首次用户手势兜底：设置已保存为开启、但页面是刷新后自动恢复的场景，视频需要一次点击才能起播
+function retryWakeOnGesture() {
+  if (!amllSettings.keepAwake || document.hidden || wakeRequesting) return;
+  if (wakeLock) return;
+  if (wakeVideoPlaying && wakeVideo && !wakeVideo.paused) return;
+  syncWakeLock();
+}
+for (const evt of ["pointerdown", "touchend", "click", "keydown"]) {
+  window.addEventListener(evt, retryWakeOnGesture, { passive: true, capture: true });
+}
+window.addEventListener("focus", retryWakeOnGesture);
 
 function updateAmllSetting(key, value) {
   amllSettings[key] = value;

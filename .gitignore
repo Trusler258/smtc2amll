@@ -33,3 +33,5 @@ desktop.ini
 *.bak
 webui/_edgev*/
 webui/_shot*.png
+
+webui_access.log
