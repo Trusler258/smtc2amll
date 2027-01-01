@@ -390,7 +390,7 @@ WebUI 与播放器数据全部走本机 HTTP 服务（默认 `http://127.0.0.1:1
 | `config.py` | `config.json` 读写、来源偏移字段与 `console_mode` 更新 |
 | `webui/` | Vite + AMLL 前端源码；`webui/dist/` 为已提交的构建产物 |
 | `docs/API.md` | 全部 HTTP / WebSocket / SSE 接口文档（字段表、示例） |
-| `LLMs.md` | 面向 LLM / 代码代理的项目速查文档（架构、模块职责、缓存与罗马音规则、修改检查清单） |
+| `llms.md` | 面向 LLM / 代码代理的项目速查文档（项目介绍、技术栈实现、架构、模块职责、缓存与罗马音规则、修改检查清单） |
 | `docs/screenshots/` | README 截图 |
 | `LRC_temp/` / `latency.log` | 运行时缓存与诊断日志（`.gitignore` 忽略） |
 
