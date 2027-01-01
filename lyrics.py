@@ -1072,6 +1072,7 @@ def _qq_doc_for_ids(ids, artist, title, singers=None, duration_s=0, song_id=None
                     dur_ms, last_end = 0.0, 0
                 if dur_ms > 30000.0 and last_end < dur_ms * 0.55:
                     # 明显只有前段（试听/片段）的 QRC，降级不冒充整首
+                    doc["incomplete"] = True
                     if truncated is None:
                         truncated = doc
                     continue
@@ -1997,11 +1998,34 @@ def cache_load_all(artist, title, include_custom=False):
     return out
 
 
+def _doc_span(doc):
+    """歌词时间跨度（最后一行结束时间，毫秒），用于识别只覆盖前段的截断歌词。"""
+    best = 0
+    for ln in (doc or {}).get("lines") or []:
+        try:
+            e = int(ln.get("end") or ln.get("start") or 0)
+        except Exception:
+            e = 0
+        if e > best:
+            best = e
+    return best
+
+
 def _doc_too_sparse(new_doc, cur_doc):
-    """新歌词是否明显不完整（占位 QRC / 试听片段 / 纯音乐提示）：行数远少于当前已有歌词。"""
-    n_new = len(new_doc.get("lines") or [])
-    n_cur = len(cur_doc.get("lines") or [])
-    return n_cur >= 8 and n_new <= max(2, int(n_cur * 0.35))
+    """新歌词是否明显不完整（占位 QRC / 试听片段 / 截断歌词）：行数或时间跨度远小于完整版。"""
+    a = (new_doc or {}).get("lines") or []
+    b = (cur_doc or {}).get("lines") or []
+    n_new, n_cur = len(a), len(b)
+    if n_cur < 8 or n_new == 0:
+        return False
+    if n_new <= max(2, int(n_cur * 0.35)):
+        return True
+    # 行数明显偏少（≤70%）且末尾只到完整版 60% 之前（如只覆盖前 63 秒的截断 QRC）
+    if n_new <= max(2, int(n_cur * 0.7)):
+        span_new, span_cur = _doc_span(new_doc), _doc_span(cur_doc)
+        if span_cur >= 30000 and span_new > 0 and span_new < span_cur * 0.6:
+            return True
+    return False
 
 
 def cache_load(artist, title, player=""):
@@ -2255,10 +2279,7 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
             return
 
     def _too_sparse(new_doc, cur_doc):
-        """新歌词是否明显不完整（占位 QRC / 试听片段 / 纯音乐提示）：行数远少于当前已有歌词。"""
-        n_new = len(new_doc.get("lines") or [])
-        n_cur = len(cur_doc.get("lines") or [])
-        return n_cur >= 8 and n_new <= max(2, int(n_cur * 0.35))
+        return _doc_too_sparse(new_doc, cur_doc)
 
     best, best_tier = None, 0
     best_trans = False
@@ -2330,6 +2351,13 @@ def fetch_lyrics_race(artist, title, duration_s, should_accept, on_doc, on_done=
         if best is None:
             best, best_tier, best_trans = doc, t, has_tr
             emit = True
+        elif _too_sparse(best, doc) and not _too_sparse(doc, best):
+            # 当前主歌词只是片段（如 QQ 截断 QRC），完整的新来源优先（即使等级稍低）
+            merge_trans(doc["lines"], best["lines"])
+            best, best_tier = doc, t
+            best_trans = _has_trans(best["lines"])
+            emit = True
+            upgraded = True
         elif t > best_tier and _too_sparse(doc, best):
             # 更高级但明显更短（QQ 占位 QRC / 试听片段等）：不换时间轴，只把译文补到现有歌词
             if has_tr and merge_trans(best["lines"], doc["lines"]) > 0:

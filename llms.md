@@ -158,8 +158,8 @@ AppState ──> render.py（终端歌词/日志） + webserver.py（/api/state�
 - 缓存根目录 `LRC_temp/Lyrics/`；平台文件夹：`qq→QQ音乐, ne→网易云, kg→酷狗, kw→酷我, mg→咪咕, lr→LRCLIB, amll→AMLL, custom→手动`；文件名 `歌名 - 歌手`（非法字符全角替换）。
 - 文件带 `v` 字段，必须等于 `CACHE_VERSION`（当前 24），不匹配视为无效；解析格式/字段变更时递增 `CACHE_VERSION` 作废旧缓存。写缓存走 `.tmp` 再 `os.replace`。
 - 优先级 `doc_level / doc_rank`：手动 6 > TTML 5 > 酷狗播放时的酷狗 KRC/LRC 4.5 > QQ QRC / 网易云 YRC 4 > 行级 LRC 3（细分：网易云 3.30 > QQ 3.25 > 酷我 3.10 > 咪咕 3.05）> 普通酷狗 2 > LRCLIB 1。
-- `cache_load`：读全平台缓存 → 剔除残缺文档（行数 ≤ 最完整文档 35% 且最完整 ≥8 行）→ 按 `(doc_rank, 是否有译文, 行数)` 选主歌词 → 用 `merge_trans` 按文本相似度（≥0.72）合并其他缓存译文（不改主时间轴）。酷我旧缓存读入时自动 `_kw_fold_trans_lines` 折叠独立译文行。
-- `fetch_lyrics_race`：①有手动选词记录先按记录取对应版本；②酷狗播放且有队列 hash 先查该 hash 歌词，若为「纯音乐，请欣赏」直接判定无歌词；③缓存命中立即回调 `on_doc(..., false)`，达到 `stop_tier`（普通 4 / 酷狗播放器 5）直接停；④否则并发 6 源（qq/ne/kg/kw/mg/lr），每源结果立即 `cache_save`，按 `doc_rank` 择优热替换（同级有译文者优先、低等级只合并译文），12s 超时；全失败回调 `on_done(False)` → `miss`。
+- `cache_load`：读全平台缓存 → 剔除残缺文档（行数 ≤ 最完整文档 35%，或行数 ≤70% 且时间跨度不到完整版 60% 的截断片段，如只覆盖前 63 秒的 QQ QRC）→ 按 `(doc_rank, 是否有译文, 行数)` 选主歌词 → 用 `merge_trans` 按文本相似度（≥0.72）合并其他缓存译文（不改主时间轴）。酷我旧缓存读入时自动 `_kw_fold_trans_lines` 折叠独立译文行。
+- `fetch_lyrics_race`：①有手动选词记录先按记录取对应版本；②酷狗播放且有队列 hash 先查该 hash 歌词，若为「纯音乐，请欣赏」直接判定无歌词；③缓存命中立即回调 `on_doc(..., false)`，达到 `stop_tier`（普通 4 / 酷狗播放器 5）直接停；④否则并发 6 源（qq/ne/kg/kw/mg/lr），每源结果立即 `cache_save`，按 `doc_rank` 择优热替换（同级有译文者优先、低等级只合并译文）；但如果当前最佳只是截断片段而新来源完整，则完整来源优先（即使等级稍低，例如 14 行截断 QQ QRC 会被 33 行网易云 LRC 替换）；12s 超时；全失败回调 `on_done(False)` → `miss`。`_qq_doc_for_ids` 会用时长判定截断 QRC 并标 `incomplete`。
 - 译文补全：前端「翻译补全」调用 `POST /api/fill_translations` → `fill_translations_from_cache` 扫描本曲全部缓存补入当前 doc 并回写；`_spawn_translation_fill` 在竞速/缓存流程里后台按 kg→qq→ne→lr 抓译文（只合并译文不换时间轴）。
 
 ## 逐字罗马音（易回退，重点）
