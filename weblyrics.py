@@ -1,5 +1,10 @@
 import re
 
+try:
+    import jp_roman
+except Exception:  # pragma: no cover - 可选依赖缺失时退回整行罗马音
+    jp_roman = None
+
 _ROLE_MAP = {
     "男": "male", "男生": "male", "男声": "male", "男歌手": "male",
     "男声部": "male", "male": "male", "man": "male", "boy": "male",
@@ -249,8 +254,23 @@ def _to_word_list(words):
     for w in words:
         s = max(0, int(w["startTime"]))
         e = max(s + 1, int(w["endTime"]))
-        out.append({"word": w["word"], "startTime": s, "endTime": e})
+        item = {"word": w["word"], "startTime": s, "endTime": e}
+        rw = w.get("romanWord")
+        if rw:
+            item["romanWord"] = rw
+        out.append(item)
     return out
+
+
+def _attach_roman(words, rom=""):
+    """给日语歌词逐字附加 romanWord（每个字上方显示自己的发音）。
+    返回 (words, attached)；attached=False 时保持原 words，调用方继续用整行 romanLyric。"""
+    if not words or jp_roman is None:
+        return words, False
+    try:
+        return jp_roman.attach_word_romans(words, rom)
+    except Exception:
+        return words, False
 
 
 def _make_line(words, start, end, is_bg, is_duet, trans="", rom="", role=None):
@@ -386,8 +406,16 @@ def build_amll_lines(doc, artist_hint=""):
         else:
             is_duet = bool(r["duet"])
         main_w, bg_w = r["main"], r["bg"]
+        label = None if duet_active else r.get("label")
+        # 日语歌词：把读音按字对齐成逐词 romanWord（汉字多音拍如 戻→modo 也整体挂在对应字上）
+        main_w, main_attached = _attach_roman(main_w, r.get("rom") or "")
+        bg_w, bg_attached = _attach_roman(bg_w, "")
+        # 逐字罗马音已经显示时，整行 romanLyric 只保留合唱署名小字幕，避免罗马音重复显示
         # 两人对唱（duet_active）：左右布局本身已经区分谁在唱，不再显示 男/女/名字 小字幕
-        rom = _roman_with_role(None if duet_active else r.get("label"), r.get("rom"))
+        if main_attached or bg_attached:
+            rom = (label or "").strip()
+        else:
+            rom = _roman_with_role(label, r.get("rom"))
         if main_w:
             out.append(_make_line(main_w, r["start"], r["end"], False, is_duet, r["trans"], rom, r["role"]))
             if bg_w:

@@ -173,6 +173,7 @@ python main.py
 | `winrt-Windows.Foundation`、`winrt-Windows.Foundation.Collections` | WinRT 基础类型依赖 |
 | `uiautomation`、`pywin32`（可选，推荐） | 酷狗音乐真实进度探针：酷狗 SMTC 的位置与总时长恒为 0，靠 UI Automation 读酷狗进度条；不装时退回本地时钟兜底（见「酷狗音乐适配」） |
 | `websocket-client`（可选） | 酷狗歌单直选：酷狗带 `--remote_debug_port=9225` 启动时，经本机 CDP 调内嵌网页桥选歌；不装不影响歌词显示 |
+| `pykakasi`（可选，推荐） | 日语歌词逐字罗马音（`romanWord`）：按字拆分读音，汉字多音拍（如 戻→modo）整组挂在对应字上方；优先按歌词自带的整行罗马音切分，缺失时用 pykakasi 词典读音生成；不装则保持原来的整行罗马音显示 |
 
 ---
 

@@ -1827,11 +1827,16 @@ function lyricLines(raw) {
     romanLyric: (ln.romanLyric || "").trim(),
     isBG: !!ln.isBG,
     isDuet: !!ln.isDuet,
-    words: (ln.words || []).map((w) => ({
-      word: w.word,
-      startTime: Number(w.startTime),
-      endTime: Number(w.endTime),
-    })),
+    words: (ln.words || []).map((w) => {
+      const item = {
+        word: w.word,
+        startTime: Number(w.startTime),
+        endTime: Number(w.endTime),
+      };
+      // 日语逐字罗马音：每个字自己的读音（显示在该字上方），有则保留传给 AMLL
+      if (w.romanWord) item.romanWord = w.romanWord;
+      return item;
+    }),
   }));
 }
 

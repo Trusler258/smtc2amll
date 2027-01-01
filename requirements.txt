@@ -11,3 +11,6 @@ uiautomation>=1.0
 pywin32
 # 可选：酷狗歌单直选（以 --remote_debug_port=9225 启动酷狗后，通过内部网页桥切歌）
 websocket-client
+
+# 可选：日语歌词逐字罗马音（汉字读音来自 pykakasi；不装则保持整行罗马音显示）
+pykakasi>=2.3
