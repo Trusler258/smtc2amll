@@ -353,6 +353,29 @@ img {
   text-shadow: 0 2px 26px rgba(0, 0, 0, 0.28);
 }
 
+/* 逐词罗马音（日语歌词每个字自己的读音）：
+   词盒宽度取 max(字宽, 读音宽)，字和读音都在盒内水平居中，
+   读数较长（如 戻→modo、一人 的 人→ri 等）会自动把列撑宽，读音正好落在字的正下方居中且不重叠。
+   AMLL 默认是字左对齐 + 读音左对齐且带右侧 padding，导致读音整体偏左、字距忽宽忽窄。 */
+.amll-lyric-player [class*="lyricMainLine"] span:has(> [class*="romanWord"]) {
+  text-align: center;
+}
+
+.amll-lyric-player [class*="lyricMainLine"] span:has(> [class*="romanWord"]) > span {
+  text-align: center;
+}
+
+.amll-lyric-player [class*="lyricMainLine"] [class*="romanWord"] {
+  display: block;
+  margin-top: 0.12em;
+  padding: 0;
+  font-size: 0.5em;
+  line-height: 1.05;
+  letter-spacing: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
 [data-amll-role="translation"],
 [data-amll-role="romanization"] {
   font-size: 0.53em;

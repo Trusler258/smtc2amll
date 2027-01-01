@@ -376,7 +376,9 @@ def attach_word_romans(words, rom=""):
             break
         rom_word = "".join(per_char[ci:ci + len(wt)])
         nw = dict(w)
-        nw["romanWord"] = rom_word
+        # 空白 / 标点 / 西文片段没有读音，也放一个占位符（不换行空格），
+        # 让同一行里每个词都带罗马音子行，列高一致，底对齐时字符不会下沉错位
+        nw["romanWord"] = rom_word or "\u00a0"
         out.append(nw)
         ci += len(wt)
     if not ok or ci != len(per_char):
