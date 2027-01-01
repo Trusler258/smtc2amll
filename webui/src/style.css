@@ -369,16 +369,17 @@ img {
 }
 
 .amll-lyric-player [class*="lyricMainLine"] [class*="romanWord"] {
-  display: flex;
-  justify-content: center;
-  width: 0;
-  overflow: visible;
-  margin: 0 0 0.32em;
-  padding: 0;
-  font-size: 0.5em;
-  line-height: 1.05;
-  letter-spacing: 0;
-  white-space: nowrap;
+  display: flex !important;
+  justify-content: center !important;
+  flex: none !important;
+  width: 0 !important;
+  overflow: visible !important;
+  margin: 0 0 0.32em !important;
+  padding: 0 !important;
+  font-size: 0.5em !important;
+  line-height: 1.05 !important;
+  letter-spacing: 0 !important;
+  white-space: nowrap !important;
 }
 
 [data-amll-role="translation"],
@@ -415,9 +416,13 @@ img {
   opacity: 0.55;
 }
 
-body.hide-subs [data-amll-role="translation"],
-body.hide-subs [data-amll-role="romanization"] {
+body.hide-trans [data-amll-role="translation"] {
   display: none;
+}
+
+body.hide-roman [data-amll-role="romanization"],
+body.hide-roman .amll-lyric-player [class*="lyricMainLine"] [class*="romanWord"] {
+  display: none !important;
 }
 
 .message {

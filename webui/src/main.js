@@ -4,6 +4,7 @@ import "./style.css";
 import { createVisual } from "./visual.js";
 import { t, setLang, applyStaticI18n } from "./i18n.js";
 import { WAKE_MP4, WAKE_WEBM } from "./wake_media.js";
+import { createRomanLaneLayout } from "./roman_layout.js";
 
 const $ = (id) => document.getElementById(id);
 const root = $("app");
@@ -15,6 +16,7 @@ player.setAlignPosition(0.5);
 player.setEnableSpring(true);
 player.setEnableBlur(true);
 $("playerHost").appendChild(player.getElement());
+const romanLayout = createRomanLaneLayout(player);
 
 const ui = {
   albumCoverImg: $("albumCoverImg"),
@@ -76,7 +78,8 @@ const ui = {
   setFontSize: $("setFontSize"),
   setLineWidth: $("setLineWidth"),
   setBgBlur: $("setBgBlur"),
-  setSubLines: $("setSubLines"),
+  setShowTrans: $("setShowTrans"),
+  setShowRoman: $("setShowRoman"),
   setFillTrans: $("setFillTrans"),
   setAutoHide: $("setAutoHide"),
   setKeepAwake: $("setKeepAwake"),
@@ -155,7 +158,8 @@ const DEFAULT_AMLL_SETTINGS = {
   alignPos: 0.5,
   fontSize: 0.8,
   lineWidth: 0.88,
-  subLines: true,
+  showTrans: true,
+  showRoman: true,
   fillTrans: true,
   hidePassed: false,
   // 歌词动效
@@ -304,6 +308,11 @@ function sanitizeAmllSettings(raw) {
       }
     }
   }
+  // 兼容旧版 subLines「显示翻译 / 音译」单开关：旧配置拆成翻译、音译两个独立开关
+  if (typeof src.subLines === "boolean") {
+    if (!("showTrans" in src)) out.showTrans = src.subLines;
+    if (!("showRoman" in src)) out.showRoman = src.subLines;
+  }
   // 兼容旧版 lyricLeadOn 开关：旧配置没有 lyricLead 时换算成 0 / 100ms
   if (!("lyricLead" in src) && typeof src.lyricLeadOn === "boolean") {
     out.lyricLead = src.lyricLeadOn ? 100 : 0;
@@ -441,7 +450,8 @@ function syncSettingsUI() {
   ui.setBlur.checked = !!s.blur;
   ui.setScale.checked = !!s.scale;
   ui.setHidePassed.checked = !!s.hidePassed;
-  ui.setSubLines.checked = !!s.subLines;
+  ui.setShowTrans.checked = !!s.showTrans;
+  ui.setShowRoman.checked = !!s.showRoman;
   ui.setFillTrans.checked = !!s.fillTrans;
   ui.setAutoHide.checked = !!s.autoHide;
   ui.setToast.checked = s.toast !== false;
@@ -671,7 +681,8 @@ function applyAmllSettings() {
   }
   const bgSpeed = Number.isFinite(Number(s.bgSpeed)) ? Math.max(0.25, Math.min(2, Number(s.bgSpeed))) : 1;
   root.style.setProperty("--bg-dur-scale", String(1 / bgSpeed));
-  document.body.classList.toggle("hide-subs", !s.subLines);
+  document.body.classList.toggle("hide-trans", !s.showTrans);
+  document.body.classList.toggle("hide-roman", !s.showRoman);
   document.body.classList.toggle("immersive-mode", !!s.immersive);
   document.body.classList.toggle("low-perf", lp);
   document.body.classList.toggle("compat-mode", compat);
@@ -703,6 +714,7 @@ function applyAmllSettings() {
   needsPlayerSync = true;
   settleUntil = performance.now() + (lp ? 150 : 900);
   syncSettingsUI();
+  romanLayout.schedule(30);
 }
 
 // ===== 保持屏幕常亮（Screen Wake Lock API + 静音视频兼容回退） =====
@@ -1920,6 +1932,7 @@ function applyFull(data) {
     if (data.title && lines.length) {
       const nowLyric = clock.pos + clock.offset + lyricLeadMs();
       player.setLyricLines(lines, nowLyric);
+      romanLayout.schedule(0);
       pendingSeek = true;
       setMessage("");
       const missingTrans = lines.some((ln) => !ln.isBG && !ln.translatedLyric);
@@ -2461,7 +2474,8 @@ for (const [key, input] of [
   ["blur", ui.setBlur],
   ["scale", ui.setScale],
   ["hidePassed", ui.setHidePassed],
-  ["subLines", ui.setSubLines],
+  ["showTrans", ui.setShowTrans],
+  ["showRoman", ui.setShowRoman],
   ["fillTrans", ui.setFillTrans],
   ["autoHide", ui.setAutoHide],
   ["toast", ui.setToast],
@@ -3190,6 +3204,17 @@ try {
 }
 updateBackdropScale();
 applyAmllSettings();
+// AMLL 换歌/建副本/增删行时重新分层读音（只监听子节点变化，避免自身改样式触发循环）
+try {
+  const romanObserver = new MutationObserver(() => romanLayout.schedule());
+  romanObserver.observe(player.getElement(), { childList: true, subtree: true });
+} catch {
+  /* ignore */
+}
+window.addEventListener("resize", () => romanLayout.schedule(120), { passive: true });
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => romanLayout.schedule(60)).catch(() => {});
+}
 if (amllSettings.immersive) {
   setTimeout(() => toast(t("沉浸模式已开启 · {hint}", { hint: immersiveExitHint() }), 2800), 500);
 }
