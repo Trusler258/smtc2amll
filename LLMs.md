@@ -3,9 +3,79 @@
 > 面向 LLM / 代码代理的项目速查文档。开始改代码前先读这里，再按需查 `README.md`（使用说明、歌词/缓存/酷狗适配细节）和 `docs/API.md`（全部 HTTP / WebSocket / SSE 接口字段与示例）。
 > 若修改了接口、配置项、缓存格式或目录结构，请同步更新本文件。
 
-## 项目是什么
+## 项目详细介绍
 
-**smtc2amll**：Windows 上的独立 Web 歌词查看器。通过 Windows SMTC（System Media Transport Controls）读取当前播放状态（不接管音频），并发匹配多平台逐字歌词与翻译，再用 AMLL（Apple Music Like Lyrics 0.7.2）在浏览器中渲染。后端是 Python 标准库 HTTP/WebSocket 服务 + 终端 ANSI 界面，前端是 Vite + 原生 JS + `@applemusic-like-lyrics/core`。
+**smtc2amll**（SMTC to AMLL）是一个运行在 Windows 上的**独立实时歌词查看器**：它不接管、不播放音频，只通过系统 SMTC 读取当前正在播放的曲目与进度，再用多平台歌词接口匹配逐字歌词/翻译，最后用 AMLL（Apple Music Like Lyrics）渲染成接近 Apple Music 的逐字歌词画面。适合放在副屏、投到平板/手机当歌词屏，或者用浏览器 OBS 采集。
+
+要解决的问题：
+- 很多播放器的内置歌词不支持逐字高亮、翻译排版差，或没有逐字时间轴；
+- 不同平台（QQ 音乐 / 网易云 / 酷狗 / 酷我 / 咪咕 / LRCLIB / AMLL TTML 库）歌词质量与格式不一（LRC / QRC / YRC / KRC / TTML），单一来源经常缺失、错版本或没有翻译；
+- 桌面歌词工具往往只能显示在电脑屏幕上，不便单独做歌词屏；
+- 酷狗桌面版向 SMTC 上报的进度与总时长恒为 0，普通 SMTC 读取无法同步。
+
+主要功能：
+1. **高精度同步**：订阅 SMTC 会话事件（切歌 / 暂停 / 倍速 / seek），用 QPC 高精度时钟在两次事件间外推进度；支持终端与网页统一偏移（来源基础提前量 + 按歌词版本的微调），可键盘 ←/→、↑/↓ 实时校准。
+2. **多源歌词竞速与缓存**：QQ / 网易云 / 酷狗 / 酷我 / 咪咕 / LRCLIB 并发抓取，同一曲各平台缓存分别落盘；按等级选主歌词、按文本匹配补译文；支持手动选词、导入本地歌词、缓存翻译补全、纯音乐识别、酷我译文折叠、按酷狗队列 hash 精确取同版歌词。
+3. **AMLL 逐字渲染**：逐字渐变高亮、当前行放大聚焦、行间弹簧滚动、对唱左右布局、括号内背景和声拆行、群星合唱「歌手：」署名行转上方小字幕、日语逐字罗马音（每字正上方居中的 `romanWord`，过长读音自动分层避免重叠）。
+4. **视觉与 WebUI**：3D 封面唱片卡片 + 黑胶滑出旋转、封面取色全屏渐变背景 + 极光、WASAPI 实时频谱线（40 段对数柱顶曲线）、9 组设置面板（排版 / 歌词动效 / 背景光效 / 唱片频谱 / 来源与终端 / 界面沉浸 / 性能兼容 / 配置备份 / 关于）、选择歌词弹窗、酷狗歌单侧栏、中英双语。
+5. **多端与性能保护**：响应式布局适配电视/副屏/手机/平板；iPadOS 15 兼容降级；触摸屏自动进入低性能/兼容模式、持续低帧或卡死自动保护；屏幕常亮（Wake Lock，不可用时回退静音视频兼容模式）；沉浸模式长按 5 秒退出。
+6. **酷狗深度适配**：UIA 读取真实进度与总时长、窗口标题补歌手、无感 seek（PostMessage 鼠标消息，不动光标不抢焦点）、酷狗封面源、基于内存读取的播放队列、经 CDP 内嵌网页桥的「我喜欢」歌单直选。
+7. **多种运行形态**：终端歌词界面 / 终端日志模式二选一；WebUI 可关闭只保留 `/api`（纯 API 模式）；HTTP + WebSocket 推送可被第三方客户端/自建前端复用（见 `docs/API.md`）。
+
+## 技术栈与实现方式
+
+### 一句话选型
+
+| 层 | 用什么实现的 |
+|---|---|
+| 后端语言 | Python 3.10+（仅标准库 `http.server` / `threading` / `asyncio` / `urllib` / `xml.etree` / `json` / `zlib` 等，没有 Flask / FastAPI / Django 等 Web 框架） |
+| Windows 媒体状态 | `winrt-Windows.Media.Control`（WinRT `GlobalSystemMediaTransportControlsSessionManager`）异步订阅会话事件，`asyncio` 独立线程 |
+| 高精度计时 | `ctypes` 调用 Windows `QueryPerformanceCounter`（`supertimer.py`） |
+| 实时频谱 | `soundcard` 抓 WASAPI loopback（不可用时静默禁用）+ `numpy` FFT，48000Hz/1024 窗（闪动）与 4096 窗（40 段频谱线），估算 low/mid/high、onset、BPM、beat_phase 等 |
+| 酷狗探针 | `uiautomation`（UI Automation 只读进度条 RangeValue）+ `pywin32` / `ctypes` 窗口消息（PostMessage 无感 seek、读窗口标题） |
+| 酷狗歌单 | `websocket-client` 连接酷狗 `--remote_debug_port=9225` 的 CDP 端口，调内嵌网页 `external.SuperCall`；队列读取用 `ctypes` `VirtualQueryEx/ReadProcessMemory` 扫 kgservice 内存 |
+| 歌词抓取/解析 | `urllib.request` 多线程并发；自写 LRC / QRC / YRC / KRC（zlib 解密 + 逐字偏移）/ TTML(XML) 解析器；`zhconv` 繁简转换；`difflib` 按文本相似度合并译文；`pykakasi`（可选）日语汉字读音 |
+| 缓存 | 本地 JSON 文件 + 内存快照；原子写（`.tmp` + `os.replace`）；无数据库 |
+| 后端服务 | 自实现 HTTP 路由（`ThreadingHTTPServer`）+ 自实现 RFC 6455 WebSocket 推送 + SSE 兼容通道；全部响应 JSON，`/api/cover` 返回图片二进制 |
+| 前端 | Vite 5 + 原生 ES Modules JS（无框架）+ `@applemusic-like-lyrics/core` 0.7.2（含 PixiJS 依赖）+ 手写 CSS；WebSocket 为主、SSE 回退 |
+| 前端状态/持久化 | `localStorage`（`smtc2amll.settings.v1`）；`requestAnimationFrame` 主循环按模式节流（正常 / 低性能 / 兼容） |
+| 浏览器能力 | Canvas 2D（封面取色烘焙、`roman_layout.js` 用 `measureText` 量读音宽度）、CSS 3D/动画、Screen Wake Lock API、`<video>` 静音循环作为常亮回退、`MutationObserver` 监听 AMLL DOM |
+
+### 运行架构（线程模型）
+
+- **主线程**：`main.py` 启动 Web 服务、SMTC 线程、键盘监听，然后进入终端事件循环（按歌词字形边界等待唤醒重绘，不固定帧率轮询）。
+- **SMTC 线程**：`asyncio` 事件循环监听播放器会话事件（曲目变化、播放状态、时间轴变化等），更新 `AppState`；检测到新曲目触发 `on_track_change(gen, ...)` 启动歌词/封面线程。
+- **歌词工作线程**：`fetch_lyrics_race()` 内部为每个来源临时开 daemon 线程并发请求，结果通过 `queue.Queue` 汇总，随时可回调 `on_doc` 热替换当前歌词；切歌后旧结果用 `state.gen == gen` 丢弃。
+- **封面工作线程**：`cover.find_cover()` 并发查各源封面并缓存，失败隔 1.5s 重试一次。
+- **酷狗探针线程**：`kugou_probe.py` 约 1s 一次 UIA 快照；`seek_ms()` 把点击操作投递到该线程执行（UIA 控件线程亲和）。
+- **WebSocket 推送线程**：`webserver._WsHub` 事件驱动（`Condition` 唤醒），状态签名变化推 `full`、播放中约 0.3s 推 `sync`、频谱帧约 45fps（起音瞬时放行），无连接时零工作。
+- **频谱线程**：`spectrum.py` 后台采集音频并发布帧，通知订阅者（WS hub）。
+
+### 前端实现要点
+
+- 单页 `webui/index.html` + `webui/src/main.js`（约 3000+ 行原生 JS）；`style.css` 负责全部布局/主题/动画，`visual.js` 负责唱片卡片、封面取色背景、频谱、换碟动画等视觉。
+- 歌词通过 `@applemusic-like-lyrics/core` 的 `LyricPlayer` 渲染，`main.js` 的 `lyricLines()` 把后端返回的 AMLL 行数据转换成 AMLL 需要的结构（注意保留 `romanWord`）。
+- 实时数据流：`/api/ws` 收 `full` / `sync` / `spectrum` 三类消息；`applyFull()` 换曲/换歌词，`tick()` 每帧把本地推算时间送入 `player.setCurrentTime()` 并调用 `player.update(dt)`；`full` 只带歌词文档修订信息，切歌/换歌词用 `lyric_rev` 比较。
+- 设置面板所有开关都在 `applyAmllSettings()` 里转成 body class 或 CSS 变量（例如 `hide-trans` / `hide-roman`、`low-perf`、`compat-mode`、`immersive-mode`、`fx-no-*`），改设置即时生效并写入 `localStorage`。
+- 性能自动保护用 rAF 帧率/卡死检测：持续低帧或主线程卡死时自动提示或强制切低性能/兼容模式；触屏设备阈值更激进并有启动看门狗。
+
+### 后端关键实现细节
+
+- 同步：SMTC 事件给锚点，`state.eff_ms()` 用 `anchor_pos_ms + (QPC now - anchor_perf) * rate` 外推；非 seek 的误差校正限制每次最多 6ms 避免已唱进度回缩闪烁；酷狗会话用探针快照覆盖 0 值，暂停恢复时用 `live_bias` / `latch_hold` 锁存位置。
+- 歌词文档：解析器统一输出 `lines`（毫秒级 start/end，行级只有 `text`，逐字带 `units[{text,start,end}]`，以及 `trans` 译文、`rom` 音译）；`weblyrics.build_amll_lines()` 再做分人、对唱、和声拆行与罗马音挂接。
+- 酷狗 KRC 解析细节：逐字时间用「相对行首偏移」而不是绝对时间，`っ` 等无读音字并入下一字声母，`[language:]` 里的译文按行匹配提取，修复过「第一句逐字不显示/第二句跟着出来」「分人前缀把整句顶后几秒」等解析问题。
+- 酷我歌词：接口对带译文的歌会返回「原文行 + 独立译文行」两条，`_kw_fold_trans_lines` 读缓存时折叠回原文行的 `trans` 并回写，避免错位和行数虚高。
+- 酷狗歌单直选协议：酷狗必须以 `--remote_debug_port=9225 --remote-debugging-address=127.0.0.1` 启动（下划线参数，须完全退出托盘重开）并打开「推荐」页；Python 需用 `cmd /c start "" KuGou.exe ...` 启动才能出现 renderer。
+- 缓存：`LRC_temp/Lyrics/<平台>/<歌名 - 歌手>.json`；`LRC_temp/Covers/<播放器>/...`；版本号 `CACHE_VERSION` 变更会使旧缓存失效；`config.json` 保存偏移/控制台模式/手动选词记录等。
+
+### 依赖清单说明（`requirements.txt`）
+
+- 必需：`zhconv`（繁简）、`numpy` + `soundcard`（频谱）、`winrt-runtime` + `winrt-Windows.Foundation` + `winrt-Windows.Foundation.Collections` + `winrt-Windows.Media.Control` + `winrt-Windows.Storage.Streams`（SMTC 媒体控制）。
+- 可选：`uiautomation` + `pywin32`（酷狗真实进度探针与无感 seek，缺省退回本地时钟）、`websocket-client`（酷狗歌单 CDP 直选）、`pykakasi`（日语逐字罗马音，缺省保持整行罗马音）。
+
+## 项目速查（快速定位）
+
+**smtc2amll** 的核心定位：Windows SMTC → 多源歌词 → AMLL 浏览器渲染 + 终端歌词，**不接管音频**。后端 Python 标准库 HTTP/WebSocket 服务 + 终端 ANSI 界面，前端 Vite + 原生 JS + `@applemusic-like-lyrics/core`。
 
 - 许可证：AGPL-3.0-only
 - 仓库：`Trusler258/smtc2amll`
