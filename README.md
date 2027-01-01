@@ -36,6 +36,7 @@
 - [WebUI 设置](#webui-设置)
 - [歌词来源与缓存](#歌词来源与缓存)
 - [配置文件 config.json](#配置文件-configjson)
+- [HTTP / WebSocket API](#http--websocket-api)
 - [项目结构与开发](#项目结构与开发)
 - [已知限制](#已知限制)
 - [致谢与许可](#致谢与许可)
@@ -237,6 +238,7 @@ python main.py
 - `/api` 响应附带 `Access-Control-Allow-Origin: *` 并支持 `OPTIONS` 预检，方便第三方程序或自建前端跨域接入。
 - 控制台强制只显示**歌词界面**（即使 `console_mode` 写的是 `log`），底栏显示 `WebUI关闭·仅API` 标记；把 `webui_enabled` 改回 `true` 后自动恢复原来的 `console_mode`。
 - **在线实时生效，无需重启**：关闭后当前已打开的网页在本轮会话内仍可通过 API 工作，也可以直接改回。
+- 全部接口说明、字段定义与调用示例见 **[docs/API.md](docs/API.md)**。
 - **以后想重新打开网页**（二选一）：
   1. 编辑 `config.json` 把 `"webui_enabled"` 改为 `true`，重启 `python main.py`。
   2. 无需重启，直接调用 API 立即恢复（PowerShell 示例）：
@@ -346,6 +348,24 @@ python main.py
 - `version_offsets`：按「歌曲 + 歌词版本标识」保存的微调毫秒数（界面显示的“偏移”即这一项）。
 - `song_offsets`：旧版按曲目偏移字段，仅作兼容保留。
 - `song_lyrics`：手动选词、手动导入与恢复自动匹配留下的记忆。旧版 `LRC_temp/offsets.json` 会自动迁移。
+
+---
+
+## HTTP / WebSocket API
+
+WebUI 与播放器数据全部走本机 HTTP 服务（默认 `http://127.0.0.1:17890`，可用环境变量 `SMTC_WEB_PORT` 改端口），无鉴权，响应 `Access-Control-Allow-Origin: *`，第三方客户端/自建前端可直接接入。完整字段表、消息格式、错误码与 curl / PowerShell / JS 示例见 **[docs/API.md](docs/API.md)**。
+
+| 类型 | 路径 | 说明 |
+|---|---|---|
+| 实时 | `WS /api/ws` | 主动推送 `full`（完整状态与歌词行）、`sync`（约 0.3s 进度同步）、`spectrum`（频谱帧，可用 `{"type":"spectrum","enabled":false}` 暂停） |
+| 兼容 | `GET /api/events`、`GET /api/spectrum` | SSE 版状态与频谱通道，WS 不可用时回退 |
+| 状态 | `GET /api/state`、`GET /api/cover` | 当前曲目/进度/偏移/歌词行（AMLL 结构）与封面二进制 |
+| 控制 | `POST /api/control` | `toggle` / `prev` / `next` / `seek`（`ms`） |
+| 歌词 | `GET /api/candidates`、`POST /api/select`、`POST /api/import_lyric`、`POST /api/fill_translations` | 搜索候选版本、手动选词 / 恢复自动、导入本地歌词、按缓存补译文 |
+| 配置 | `GET /api/config`、`POST /api/config` | 来源基础偏移、默认偏移、控制台模式、WebUI 开关（立即生效） |
+| 酷狗 | `GET /api/kugou/queue`、`POST /api/kugou/play` | 读取酷狗歌单与按 `index` 直接切歌（需酷狗带 `--remote_debug_port=9225` 启动） |
+
+> 关闭 WebUI（`webui_enabled: false`）时网页与静态资源不托管，但以上 `/api/*` 全部保留可用，控制台强制显示歌词。
 
 ---
 
