@@ -146,15 +146,24 @@ def _is_credit(t):
     """制作信息行：`角色[英文]：人名`。逗号前的角色串（≤24 字）里含词表任一角色词即可，
     不再要求角色词正好在行首——覆盖「词Lyricist：周仁」「编曲 Arranger：筱明」以及
     「歌词创意：林树」「项目统筹：黄才娟」「键盘 Keyboard：张浩然Kenor」这类署名行。"""
-    if len(t) > 160 or ("：" not in t and ":" not in t):
+    raw = (t or "").strip()
+    if len(raw) > 160 or ("：" not in raw and ":" not in raw):
         return False
-    if t.startswith(_CREDIT_ROLES):
+
+    def _hit(s):
+        if s.startswith(_CREDIT_ROLES):
+            return True
+        head = re.split(r"[：:]", s, 1)[0].strip()
+        if not head or len(head) > 24:
+            return False
+        low = head.lower()
+        return any(r.lower() in low for r in _CREDIT_ROLES)
+
+    if _hit(raw):
         return True
-    head = re.split(r"[：:]", t, 1)[0].strip()
-    if not head or len(head) > 24:
-        return False
-    low = head.lower()
-    return any(r.lower() in low for r in _CREDIT_ROLES)
+    # QQ QRC 的部分制作信息行每个字母之间带空格（`L y r i c s b y：…`），去空格再判一次
+    compact = re.sub(r"\s+", "", raw)
+    return compact != raw and _hit(compact)
 
 
 def _is_junk(t, n_title="", n_artist=""):
@@ -1063,6 +1072,9 @@ def _qq_doc_for_ids(ids, artist, title, singers=None, duration_s=0, song_id=None
         if fmt == "qrc":
             lines = parse_units(raw, title=title, artist=artist, style="qrc")
             if lines:
+                # QQ 双语 QRC 会把每句的译文作为紧邻的独立「正文行」返回（原文-译文-原文-译文）；
+                # 复用译文折叠逻辑合并到原文行的 trans，避免译文同时以大字歌词行重复显示
+                lines, _bifolded = _kw_fold_trans_lines(lines)
                 attach_trans(lines, trans)
                 doc = _doc("qrc", 3, "QQ QRC", artist, title, lines, qq_id=sid, artists=arts)
                 try:
@@ -1979,6 +1991,15 @@ def cache_load_site(artist, title, site):
                 # 旧版酷我把译文行当成独立歌词行落盘（行数翻倍、译文错位显示）：读入时折叠修复并回写
                 fixed, folded = _kw_fold_trans_lines(doc["lines"])
                 if folded > 0:
+                    doc["lines"] = fixed
+                    cache_save(artist, title, doc)
+            elif site == "qq":
+                # 旧版 QQ 双语 QRC 同样把译文行当独立歌词行（且制作信息可能逐字母带空格）：
+                # 读入时过滤逐字母制作信息并折叠译文行回写，避免译文以大歌词行重复显示
+                raw_lines = doc["lines"]
+                kept = [ln for ln in raw_lines if not _is_credit(ln.get("text") or "")]
+                fixed, folded = _kw_fold_trans_lines(kept)
+                if folded > 0 or len(fixed) != len(raw_lines):
                     doc["lines"] = fixed
                     cache_save(artist, title, doc)
             return doc
